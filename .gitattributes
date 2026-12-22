@@ -1,2 +1,10 @@
-# Auto detect text files and perform LF normalization
 * text=auto
+# ARM byte patches must stay byte-for-byte identical on Windows checkout.
+*.patch binary
+# BusyBox scripts/config must not acquire CRLF via core.autocrlf.
+hostapd text eol=lf
+*.sh text eol=lf
+*.awk text eol=lf
+*.conf.example text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf

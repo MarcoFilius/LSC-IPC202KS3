@@ -1,0 +1,528 @@
+#!/bin/sh
+# IPC202KS3 v0.9.0: reversible native dual-stream trial on enrolled owner camera.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+LD_LIBRARY_PATH=/lib:/usr/lib:/usr/local/lib
+LC_ALL=C
+export PATH LD_LIBRARY_PATH LC_ALL
+BB=/bin/busybox
+SD=/mnt
+T=/tmp/lsc3
+WORK="$SD/LSC_LOCAL_WORK"
+LOG="$SD/LOCAL_BOOT.TXT"
+APP=/usr/bin/anyka_ipc
+ORIG=86a515a89a702005bc4b29f7506e0554b7484b2014cbe0ad37dd928c32b608a9
+PATCHED=54f896404f8acd1dc1053b60dcf9caecaf43bca1b3400f1fc52289e2716f6df1
+umask 077
+"$BB" awk '$2=="/mnt" && $3=="vfat" {ok=1} END{exit !ok}' /proc/mounts || exit 0
+[ -f "$SD/_ht_ap_mode.conf" ] || exit 0
+# Keep just the immediately previous boot report. Never require SD cleanup.
+if [ -f "$LOG" ]; then
+    "$BB" mv -f "$LOG" "$SD/LOCAL_BOOT_PREV.TXT" || exit 0
+fi
+exec > "$LOG" 2>&1 || exit 0
+printf '%s\n' 'IPC202KS3 native SD local control v0.9.0-public-rc' 'HOOK_ENTERED=1'
+fail() {
+    printf 'RESULT=FAIL\nREASON=%s\nPOWER_OFF_AND_REMOVE_SD=1\n' "$1"
+    [ ! -d "$T" ] || "$BB" rm -f "$T/settings" "$T/config.err" "$T/credentials" "$T/native-helper" "$T/enc.work"
+    "$BB" sync
+    # Hold stock startup if a preflight or overlay step failed.
+    while :; do "$BB" sleep 60; done
+}
+sha() { out=$("$BB" sha256sum "$1" 2>/dev/null) || return 1; printf '%s' "${out%% *}"; }
+[ "$("$BB" awk '/^Uid:/ {print $2; exit}' /proc/self/status)" = 0 ] || fail not_root
+[ "$("$BB" cat /usr/share/BUNDLE)" = HT_IPC202KS3_GMI_TUYA_AK3918EV330 ] || fail wrong_bundle
+[ "$("$BB" cat /usr/share/VERSION)" = 6.2023.126.1351 ] || fail wrong_version
+[ "$(sha "$APP")" = "$ORIG" ] || fail wrong_application
+[ "$(sha "$SD/ap-marker.awk")" = dbc673e4468d864eb5bfefb125c8e9286cfa9e8d57d1aa26ef3c986953dd7d77 ] || fail bad_ap_marker_validator
+[ "$("$BB" wc -c < "$SD/_ht_ap_mode.conf")" -le 1024 ] 2>/dev/null || fail ap_marker_too_large
+AP_PROGRAM=$("$BB" cat "$SD/ap-marker.awk") || fail ap_marker_validator_read
+"$BB" awk "$AP_PROGRAM" "$SD/_ht_ap_mode.conf" >/dev/null 2>&1 || fail invalid_ap_marker
+unset AP_PROGRAM
+"$BB" cmp -s /etc/config/hostapd.conf "$SD/_ht_ap_mode.conf" || fail ap_marker_mismatch
+printf '%s\n' 'AP_MARKER_VALID=1'
+[ "$(sha "$SD/rtsp-local.patch")" = 297d3ad7e057114fdb716ade9e39187d1597a93c94f5985cbeed1a44845f7ea5 ] || fail wrong_patch
+printf '%s\n' 'ROOT_CONFIRMED=1' 'BUILD_MATCH=1' 'ANYKA_MATCH=1'
+[ "$(sha "$SD/config.awk")" = bfa05e00ee94fa2e287a48741522f7a8cca4b88bb8b8cc076e837cd85f3381a6 ] || fail bad_config_awk
+[ "$(sha "$SD/hardware.awk")" = 1b9a62895b7a824c311ccaea19af5cba49e07ca7005f2159e5c742fd26261264 ] || fail bad_hardware_awk
+[ "$(sha "$SD/enroll-main.patch")" = cee5e343b9677d07d1c4a1b9851cbcfe66681549c552bc42511623d6148ef814 ] || fail bad_enroll_main_patch
+[ "$(sha "$SD/enroll-path.patch")" = c4b1d283de5dab981fbb7c43119f658b20f03f782598bf790a20c64ae4690aa6 ] || fail bad_enroll_path_patch
+[ "$(sha "$SD/osd-localtime.patch")" = aeb733e1e46463a7230d968a6728fc0427033a6565563acf2c7eb36625f5d48b ] || fail bad_osd_localtime_patch
+[ "$(sha "$SD/osd-disable.patch")" = 5ec95306cddac064eafeef2d2a3c034afc427dad5a6c6abde4fa1a3d0f162725 ] || fail bad_osd_disable_patch
+[ "$(sha "$SD/native-tuning.patch")" = ad806f73f485e4fc632d32246a345c6001ceca6af8ddc0998a17e2e79dc2ed82 ] || fail bad_native_tuning_patch
+[ "$(sha "$SD/native-tuning-call.patch")" = 1c934218c0c987ce6edd79e4915da9ab1058e9fe3899de8d346dd72bacf8150b ] || fail bad_native_tuning_call_patch
+[ "$(sha "$SD/rtsp-video-only.patch")" = 71b1548a3867fe8e62a860f8010becb36b0386c9e97d552809cebccb9d93881d ] || fail bad_rtsp_video_only_patch
+[ -f "$SD/camera.conf" ] || fail missing_camera_conf
+[ "$("$BB" wc -c < "$SD/camera.conf")" -le 4096 ] || fail config_too_large
+[ "$(sha /usr/bin/ntpclient)" = 65dd95e9dc699757f566b9ed0666c43985a5817a519a572d44fffe4ff968c262 ] || fail unexpected_ntpclient
+[ "$(sha /usr/local/_ht_hw_settings.ini)" = 5abcce1e58caa6792d3ff4e9539688bb7b00c96dc22d6f578d1f35e119654318 ] || fail unexpected_hw_template
+[ "$(sha /usr/sbin/anyka_ipc.sh)" = 67f91b0225706c654cf6c18c0c5489ebb70ab8a86416496f215235b6c750a4e5 ] || fail unexpected_launcher
+[ -d /sys/class/net/wlan0 ] || fail wlan0_missing
+for proc in anyka_ipc daemon wpa_supplicant udhcpc; do
+    if "$BB" pidof "$proc" >/dev/null 2>&1; then fail unexpected_active_process; fi
+done
+[ ! -e /tmp/_ak39_factory.ini ] && [ ! -e /tmp/_ht_av_tuning.conf ] || fail unexpected_factory_marker
+"$BB" awk '$2=="/tmp"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts || fail tmp_not_ram
+"$BB" awk '$2=="/etc/config"{fs=$3}END{exit(fs!="jffs2")}' /proc/mounts || fail unexpected_config_mount
+"$BB" awk '$2=="/mnt"&&$3=="vfat"{ok=($4 !~ /(^|,)noexec(,|$)/ && $4 !~ /(^|,)ro(,|$)/)}END{exit !ok}' /proc/mounts || fail sd_noexec_or_read_only
+FREE=$("$BB" awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+[ -n "$FREE" ] && [ "$FREE" -ge 12000 ] || fail insufficient_memory
+SD_FREE=$("$BB" df -k /mnt | "$BB" awk '$NF=="/mnt"{print $(NF-2);exit}')
+[ -n "$SD_FREE" ] && [ "$SD_FREE" -ge 10000 ] || fail insufficient_sd_space
+printf 'MEM_AVAILABLE_KB=%s\nSD_AVAILABLE_KB=%s\n' "$FREE" "$SD_FREE"
+[ ! -e "$T" ] || fail stale_temporary_directory
+"$BB" mkdir -m 700 "$T" || fail tmp_mkdir
+# Never source the config as shell; validated canonical private settings in RAM.
+# No fallback: all supported values must be parsed, not silently replaced.
+CONFIG_PROGRAM=$("$BB" cat "$SD/config.awk") || fail config_program_read
+"$BB" awk "$CONFIG_PROGRAM" "$SD/camera.conf" > "$T/settings" 2> "$T/config.err"
+rc=$?
+printf 'CONFIG_PARSE_RC=%s\n' "$rc"
+if [ "$rc" != 0 ]; then
+    # Fixed error codes only: never print untrusted config data or credentials.
+    "$BB" awk '/^CONFIG_ERROR=[a-z0-9_]+$/ || /^CONFIG_LINE=[0-9]+$/ {print}' "$T/settings"
+    fail invalid_camera_conf
+fi
+"$BB" rm -f "$T/config.err"
+unset CONFIG_PROGRAM
+getsetting() {
+    "$BB" awk -v key="$1" 'index($0,key "=")==1{print substr($0,length(key)+2);exit}' "$T/settings"
+}
+WIFI_MODE=$(getsetting wifi.mode)
+NTP_SERVER=$(getsetting time.ntp_server)
+TZ_VALUE=$(getsetting time.posix_tz)
+OSD_ENABLED=$(getsetting osd.enabled)
+STATUS_LED=$(getsetting image.status_led)
+AUDIO=$(getsetting audio.rtsp_enabled)
+TUNE=0
+case "$AUDIO" in 0|1) ;; *) fail missing_audio_setting;; esac
+for setting in image.anti_flicker image.brightness image.contrast image.sharpness audio.mic_volume audio.speaker_volume; do
+    value=$(getsetting "$setting")
+    [ -n "$value" ] || fail missing_tuning_setting
+    [ "$value" = stock ] || TUNE=1
+done
+DAY_NIGHT=$(getsetting image.day_night)
+case "$DAY_NIGHT" in auto) ;; day|night) TUNE=1;; *) fail missing_day_night_setting;; esac
+printf 'NATIVE_TUNING_EXPECTED=%s\nRTSP_AUDIO_ENABLED=%s\n' "$TUNE" "$AUDIO"
+printf '%s\n' "$TUNE" > "$T/tune.expected" || fail tune_expectation_copy
+[ -n "$WIFI_MODE" ] && [ -n "$NTP_SERVER" ] && [ -n "$TZ_VALUE" ] || fail missing_validated_setting
+printf 'CONFIG_VALID=1\nWIFI_MODE=%s\nNTP_SERVER=%s\nPOSIX_TZ=%s\nOSD_ENABLED=%s\nSTATUS_LED=%s\n' "$WIFI_MODE" "$NTP_SERVER" "$TZ_VALUE" "$OSD_ENABLED" "$STATUS_LED"
+# Log only explicit public settings; never log SSID, PSK or full config files.
+"$BB" awk '/^(main|sub|image|osd|audio)\./ {print "REQUESTED " $0}' "$T/settings"
+
+"$BB" mkdir -m 700 "$T/config" || fail config_mkdir
+SPECIAL=$("$BB" find /etc/config ! -type f ! -type d -print 2>/dev/null) || fail config_inventory
+[ -z "$SPECIAL" ] || fail unexpected_special_config_file
+"$BB" cp -a /etc/config/. "$T/config/" 2>/dev/null || fail config_copy
+[ -f "$T/config/_ht_encrypt.bin" ] && [ -f "$T/config/_ht_sw_settings.ini" ] || fail missing_native_store
+[ "$("$BB" wc -c < "$T/config/_ht_encrypt.bin")" -eq 2048 ] || fail encrypt_store_size
+"$BB" cmp -s /etc/config/_ht_encrypt.bin "$T/config/_ht_encrypt.bin" || fail encrypt_copy_mismatch
+"$BB" cmp -s /etc/config/_ht_sw_settings.ini "$T/config/_ht_sw_settings.ini" || fail sw_copy_mismatch
+"$BB" cp "$T/config/_ht_encrypt.bin" "$T/enc.original" || fail encrypt_snapshot
+"$BB" cp "$T/config/_ht_sw_settings.ini" "$T/sw.original" || fail sw_snapshot
+"$BB" awk '
+ /^[ \t]*\[/ {if($0 !~ /^[ \t]*\[config\][ \t]*\r?$/) bad=1; sections++}
+ /^[ \t]*bool_has_config_wifi[ \t]*=/ {n++; if($0 !~ /=[ \t]*[01][ \t]*\r?$/) bad=1}
+ /^[ \t]*bool_has_bind_service[ \t]*=/ {if($0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1; b++}
+ END{exit(bad || sections!=1 || n>1 || b>1)}' "$T/sw.original" || fail unexpected_sw_config
+flag=$("$BB" awk -F= '/^[ \t]*bool_has_config_wifi[ \t]*=/{gsub(/[ \t\r]/,"",$2);print $2;exit}' "$T/sw.original")
+printf 'PERSISTED_WIFI_FLAG=%s\n' "${flag:-absent}"
+ram_mounted() { "$BB" awk '$2=="/etc/config"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts; }
+"$BB" mount -o bind "$T/config" /etc/config >/dev/null 2>&1 || fail config_bind_mount
+ram_mounted || fail config_bind_not_ram
+printf '%s\n' 'CONFIG_OVERLAY=tmpfs' 'PERSISTENT_CONFIG_HIDDEN=1'
+if [ "$WIFI_MODE" = stored ]; then
+    [ "$flag" = 1 ] || fail stored_wifi_not_enrolled_use_sd_mode
+    "$BB" cp "$T/enc.original" "$T/enc.candidate" || fail stored_snapshot
+else
+    SSID=$(getsetting wifi.ssid)
+    PSK=$(getsetting wifi.password)
+    "$BB" cp "$T/enc.original" "$T/enc.work" || fail native_work_copy
+# Input file exactly 2 x 64-byte NUL-padded records. No credential command args.
+{
+    printf '%s' "$SSID"
+    "$BB" dd if=/dev/zero bs=1 count=$((64-${#SSID})) 2>/dev/null
+    printf '%s' "$PSK"
+    "$BB" dd if=/dev/zero bs=1 count=$((64-${#PSK})) 2>/dev/null
+} > "$T/credentials" || fail credential_buffer
+unset SSID PSK
+[ "$("$BB" wc -c < "$T/credentials")" -eq 128 ] || fail credential_buffer_size
+# Prepare a disposable native executable in RAM. Its replacement main only
+# does the two AES record operations; its hardcoded encrypted-store path is
+# redirected from /etc/config to /tmp/lsc3/enc.work as a second safeguard.
+"$BB" cp /usr/bin/anyka_ipc "$T/native-helper" || fail helper_copy
+"$BB" dd if="$SD/enroll-main.patch" of="$T/native-helper" bs=1 seek=779932 conv=notrunc 2>/dev/null || fail helper_main_patch
+"$BB" dd if="$SD/enroll-path.patch" of="$T/native-helper" bs=1 seek=3752392 conv=notrunc 2>/dev/null || fail helper_path_patch
+[ "$(sha "$T/native-helper")" = 08293ddb175c79f0e4688a22310edde7c8007f2040aefa05cb5fc1defad12b16 ] || fail patched_helper_hash
+"$BB" chmod 700 "$T/native-helper" || fail helper_permissions
+printf '%s\n' 'TEMP_HELPER_VERIFIED=1'
+"$BB" sync
+"$BB" timeout 20 "$T/native-helper" w "$T/credentials" >/dev/null 2>&1
+rc=$?
+printf 'NATIVE_WRITE_RC=%s\n' "$rc"
+[ "$rc" = 0 ] || fail native_writer_failed
+[ "$("$BB" wc -c < "$T/enc.work")" -eq 2048 ] || fail candidate_size
+# Native setter zeroes one byte beyond its slot. Never use its whole output.
+# Rebuild from LIVE original, transplant ONLY slots 3 + 4, verify guards.
+"$BB" cp "$T/enc.original" "$T/enc.candidate" || fail rebuild_original
+"$BB" dd if="$T/enc.work" of="$T/enc.candidate" bs=64 skip=3 seek=3 count=2 conv=notrunc 2>/dev/null || fail rebuild_slots
+[ "$("$BB" wc -c < "$T/enc.candidate")" -eq 2048 ] || fail candidate_rebuild_size
+for pair in original candidate; do
+    "$BB" dd if="$T/enc.$pair" of="$T/$pair.prefix" bs=64 count=3 2>/dev/null || fail prefix_read
+    "$BB" dd if="$T/enc.$pair" of="$T/$pair.suffix" bs=64 skip=5 count=27 2>/dev/null || fail suffix_read
+done
+"$BB" cmp -s "$T/original.prefix" "$T/candidate.prefix" && "$BB" cmp -s "$T/original.suffix" "$T/candidate.suffix" || fail non_wifi_records_changed
+printf '%s\n' 'OTHER_30_SLOTS_UNCHANGED=1'
+# Second FRESH process loads the reconstructed candidate via native AES
+# init/decrypt, and compares both credentials against the private input.
+"$BB" cp "$T/enc.candidate" "$T/enc.work" || fail verify_copy
+"$BB" timeout 20 "$T/native-helper" v "$T/credentials" >/dev/null 2>&1
+rc=$?
+printf 'NATIVE_READBACK_RC=%s\n' "$rc"
+[ "$rc" = 0 ] || fail native_readback_failed
+"$BB" cmp -s "$T/enc.work" "$T/enc.candidate" || fail readback_modified_candidate
+printf '%s\n' 'NATIVE_CREDENTIAL_ROUNDTRIP=1'
+# Dispose of plaintext input and 5 MiB temporary executable before stock boot.
+"$BB" rm -f "$T/credentials" "$T/native-helper" "$T/enc.work" "$T/"*.prefix "$T/"*.suffix
+# Build SW settings with only one change: genuine local Wi-Fi configured.
+N=$("$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++}END{print n+0}' "$T/sw.original")
+if [ "$N" = 0 ]; then
+    "$BB" cp "$T/sw.original" "$T/sw.candidate" || fail sw_candidate_copy
+    printf '\nbool_has_config_wifi = 1\n' >> "$T/sw.candidate" || fail sw_candidate_append
+else
+    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{print "bool_has_config_wifi = 1";next}{print}' "$T/sw.original" > "$T/sw.candidate" || fail sw_candidate_set
+fi
+# Device identity and binding flags must be unchanged. Compare remaining lines.
+for pair in original candidate; do
+    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{next}/^[ \t]*$/{next}{print}' "$T/sw.$pair" > "$T/$pair.swguard" || fail sw_guard
+ done
+"$BB" cmp -s "$T/original.swguard" "$T/candidate.swguard" || fail other_settings_changed
+ram_mounted || fail overlay_lost
+"$BB" cp "$T/enc.candidate" /etc/config/_ht_encrypt.bin || fail overlay_encrypt
+"$BB" cp "$T/sw.candidate" /etc/config/_ht_sw_settings.ini || fail overlay_sw
+"$BB" cmp -s "$T/enc.candidate" /etc/config/_ht_encrypt.bin && "$BB" cmp -s "$T/sw.candidate" /etc/config/_ht_sw_settings.ini || fail overlay_readback
+printf '%s\n' 'RAM_WIFI_SETTINGS_READY=1' 'OTHER_SW_SETTINGS_UNCHANGED=1' 'NO_BIND_FLAG_SET=1'
+fi
+printf '%s\n' 'NATIVE_WIFI_CONFIG_READY=1' 'NO_BIND_FLAG_SET=1'
+# Create a candidate based on the exact native board file. Stock service.sh
+# copies this source to /etc/config, so bind the RAM candidate over the SOURCE.
+# Remove private fields before handing the hardware transformer its input.
+"$BB" awk '/^(main|sub|image|osd|audio)\./ {print}' "$T/settings" > "$T/hw.settings" || fail hw_setting_extract
+HW_PROGRAM=$("$BB" cat "$SD/hardware.awk") || fail hardware_program_read
+"$BB" awk "$HW_PROGRAM" "$T/hw.settings" /usr/local/_ht_hw_settings.ini > "$T/hw.candidate" 2> "$T/hw.err"
+rc=$?
+printf 'HARDWARE_PARSE_RC=%s\n' "$rc"
+if [ "$rc" != 0 ]; then
+    "$BB" head -n 8 "$T/hw.err"
+    fail native_hw_config_build
+fi
+"$BB" rm -f "$T/hw.err" "$T/hw.settings"
+unset HW_PROGRAM
+[ -s "$T/hw.candidate" ] || fail empty_hw_candidate
+"$BB" mount -o bind "$T/hw.candidate" /usr/local/_ht_hw_settings.ini >/dev/null 2>&1 || fail hardware_bind
+"$BB" awk '$2=="/usr/local/_ht_hw_settings.ini"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts || fail hardware_bind_not_ram
+"$BB" cmp -s "$T/hw.candidate" /usr/local/_ht_hw_settings.ini || fail hardware_readback
+# Also prepopulate the RAM destination before the stock watchdog is started.
+ram_mounted || fail config_overlay_lost
+"$BB" cp "$T/hw.candidate" /etc/config/_ht_hw_settings.ini || fail hardware_ram_copy
+"$BB" cmp -s "$T/hw.candidate" /etc/config/_ht_hw_settings.ini || fail hardware_ram_readback
+printf '%s\n' 'HARDWARE_CONFIG_OVERLAY=tmpfs'
+# The native OSD uses gmtime. Change ONLY its specific formatting call to
+# localtime, and export a POSIX TZ in the original stock launcher.
+# Linux time remains UTC; no timezone offset added to epoch or RTC.
+LOCAL_TZ=0
+[ "$TZ_VALUE" = UTC0 ] || LOCAL_TZ=1
+if [ "$LOCAL_TZ" = 1 ]; then
+    printf '%s\n' "$TZ_VALUE" > "$T/timezone" || fail timezone_copy
+    {
+        printf '%s\n' '#!/bin/sh' 'TZ=$(/bin/busybox cat /tmp/lsc3/timezone)' 'export TZ'
+        "$BB" cat /usr/sbin/anyka_ipc.sh
+    } > "$T/launcher" || fail launcher_build
+    "$BB" chmod 755 "$T/launcher" || fail launcher_permission
+    "$BB" mount -o bind "$T/launcher" /usr/sbin/anyka_ipc.sh >/dev/null 2>&1 || fail launcher_bind
+    "$BB" awk '$2=="/usr/sbin/anyka_ipc.sh"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts || fail launcher_bind_not_ram
+    "$BB" cmp -s "$T/launcher" /usr/sbin/anyka_ipc.sh || fail launcher_readback
+fi
+printf '%s\n' "$STATUS_LED" > "$T/status_led" || fail led_setting_copy
+# Optional ONVIF is independent of the verified media patch and its hashes.
+# Build a private RAM candidate only; do not launch anything before RTSP is stable.
+ONVIF_STATE=$(getsetting onvif.state)
+case "$ONVIF_STATE" in disabled|ready|invalid_enabled|invalid_username|invalid_password|requires_h264) ;; *) ONVIF_STATE=invalid_setting;; esac
+if [ "$ONVIF_STATE" = ready ]; then
+    if [ "$(sha "$SD/onvif.awk")" != 097307a7a89f35dfaef321fc08c3c6ebb9e92c485009faa8b8e40288963cd525 ] || [ "$(sha "$SD/onvif-start.sh")" != 2598f0ec84b59f82c104f157ff6ddea42594b40a9256a12d0233f1042b287d4b ]; then
+        ONVIF_STATE=helper_hash_mismatch
+    elif [ "$(sha /usr/local/etc/onvif_simple_server.conf)" != b8a50f56fe1f30b712e45816b3ad1bc531f41db56b47adf588dca638a87f8be9 ]; then
+        ONVIF_STATE=stock_config_mismatch
+    else
+        # No ONVIF password in command arguments, process stdout or SD logs.
+        ONVIF_PROGRAM=$("$BB" cat "$SD/onvif.awk")
+        if "$BB" awk "$ONVIF_PROGRAM" "$T/settings" /usr/local/etc/onvif_simple_server.conf > "$T/onvif.candidate" 2>/dev/null &&
+            [ -s "$T/onvif.candidate" ] && "$BB" chmod 600 "$T/onvif.candidate" &&
+            "$BB" cp "$SD/onvif-start.sh" "$T/onvif-start.sh" &&
+            [ "$(sha "$T/onvif-start.sh")" = 2598f0ec84b59f82c104f157ff6ddea42594b40a9256a12d0233f1042b287d4b ]; then
+            ONVIF_STATE=waiting_for_media
+        else
+            ONVIF_STATE=candidate_failed
+        fi
+        unset ONVIF_PROGRAM
+    fi
+fi
+if [ "$ONVIF_STATE" != waiting_for_media ]; then
+    "$BB" rm -f "$T/onvif.candidate" "$T/onvif-start.sh"
+fi
+printf 'ONVIF_SERVICE_STATE=%s\n' "$ONVIF_STATE" > "$T/onvif.status" || :
+printf 'ONVIF_CONFIG_STATE=%s\n' "$ONVIF_STATE"
+# No private credentials left in the canonical settings file after enrollment.
+"$BB" rm -f "$T/settings" "$T/credentials" "$T/native-helper" "$T/enc.work"
+case "$LOCAL_TZ:$OSD_ENABLED:$AUDIO:$TUNE" in
+  0:0:0:0) PATCHED=0fb430e4160a7165f8e6aab237e62dca31ab1e927f89b7b0027378db4fede920;;
+  0:0:0:1) PATCHED=92f57ed5055a14408b507c56144e521373c62e1e066c4cab549547b9307085f5;;
+  0:0:1:0) PATCHED=c6f358bd380c963b586492ff3b9b6926ad3fd4c7ae79ddf157f2cdd9aeddc5be;;
+  0:0:1:1) PATCHED=1a24746defa7db1623da444431202e12beed8f0dfbeff5e74410288c8b402016;;
+  0:1:0:0) PATCHED=8ed2f2030bef95e21e7e3f6bec22e67165595bac09576fdc9e2bb480394ffc43;;
+  0:1:0:1) PATCHED=f9237920488c774824001791a4714d1af8c906b688999b0d4bdfe8b280b82b64;;
+  0:1:1:0) PATCHED=54f896404f8acd1dc1053b60dcf9caecaf43bca1b3400f1fc52289e2716f6df1;;
+  0:1:1:1) PATCHED=e740b6d66aba4ad7679313cf714ca37fcecc874c8d82aada5be379d32b5421df;;
+  1:0:0:0) PATCHED=2ce118c0e1a54fe5c22509d8bb746cffa16be61caf6db13f6052ac303c06c90b;;
+  1:0:0:1) PATCHED=4d4d34e82d3c80d4a9df89c10a51e9d014844dc0d0b070cc7c7e3296302d30a1;;
+  1:0:1:0) PATCHED=ad9e30c862e39684942a6a45e0477c8b7adcf34f8afd9e1950d9e9a0acb6847b;;
+  1:0:1:1) PATCHED=2ce474a8004384b059aac4661a6bb140a970cb4d800844dd416521bf2a967079;;
+  1:1:0:0) PATCHED=3a67e79de0da0dcdaf15b8fc059f76c6eef88cea9101a9ffec0f98d1b64e91eb;;
+  1:1:0:1) PATCHED=3f1bb69cce5a15ac10bebd29bc4be703b899f49d51995a2086076f6e02d5022c;;
+  1:1:1:0) PATCHED=d16926c96c7a82717c19df18d7f2f4a338c2f34c5aaefa5ba96dfe72f131a9c2;;
+  1:1:1:1) PATCHED=e833abfff345a15fdd3fb546048350b06ddeacc2b067cfc13222aad2b92881cb;;
+  *) fail unsupported_patch_variant;;
+esac
+printf 'LOCAL_TZ_PATCH=%s\nOSD_ENABLED=%s\n' "$LOCAL_TZ" "$OSD_ENABLED"
+# Reuse hash-verified generated media executable on every boot. If the OSD
+# options change, rebuild a fresh candidate from the live original, then rename.
+[ -d "$WORK" ] || "$BB" mkdir "$WORK" || fail sd_work_mkdir
+if [ -f "$WORK/anyka_ipc" ] && [ "$(sha "$WORK/anyka_ipc")" = "$PATCHED" ]; then
+    printf '%s\n' 'SD_CANDIDATE_REUSED=1'
+else
+    CAND="$WORK/anyka_ipc.new"
+    [ ! -d "$CAND" ] || fail unexpected_candidate_dir
+    "$BB" rm -f "$CAND" || fail stale_candidate_remove
+    "$BB" cp "$APP" "$CAND" || fail application_copy
+    [ "$(sha "$CAND")" = "$ORIG" ] || fail application_copy_hash
+    patch4() {
+        "$BB" dd if="$SD/rtsp-local.patch" of="$CAND" bs=1 skip="$1" seek="$2" count=4 conv=notrunc 2>/dev/null
+    }
+    patch4 0 773536 && patch4 4 773732 && patch4 8 774136 &&
+    patch4 12 774160 && patch4 16 774164 && patch4 20 778456 &&
+    patch4 24 781488 && patch4 28 781492 && patch4 32 781544 || fail patch_write
+    if [ "$LOCAL_TZ" = 1 ]; then
+        "$BB" dd if="$SD/osd-localtime.patch" of="$CAND" bs=1 seek=740992 count=4 conv=notrunc 2>/dev/null || fail timezone_patch
+    fi
+    if [ "$OSD_ENABLED" = 0 ]; then
+        "$BB" dd if="$SD/osd-disable.patch" of="$CAND" bs=1 seek=745536 count=4 conv=notrunc 2>/dev/null || fail osd_disable_patch
+    fi
+    if [ "$AUDIO" = 0 ]; then
+        # Suppress the audio track registration and encoded-audio callback only.
+        "$BB" dd if="$SD/rtsp-video-only.patch" of="$CAND" bs=1 seek=3683820 count=4 conv=notrunc 2>/dev/null || fail rtsp_audio_track_patch
+        "$BB" dd if="$SD/rtsp-video-only.patch" of="$CAND" bs=1 seek=774156 count=4 conv=notrunc 2>/dev/null || fail rtsp_audio_callback_patch
+    fi
+    if [ "$TUNE" = 1 ]; then
+        # The previously unused cloud-start function region is now a local-only
+        # native startup tuning stub, after AV and night-mode initialization.
+        "$BB" dd if="$SD/native-tuning.patch" of="$CAND" bs=1 seek=776240 count=910 conv=notrunc 2>/dev/null || fail native_tuning_patch
+        "$BB" dd if="$SD/native-tuning-call.patch" of="$CAND" bs=1 seek=781488 count=4 conv=notrunc 2>/dev/null || fail native_tuning_call_patch
+    fi
+    [ "$(sha "$CAND")" = "$PATCHED" ] || fail final_candidate_hash
+    "$BB" sync
+    [ ! -d "$WORK/anyka_ipc" ] || fail unexpected_cached_application_dir
+    "$BB" mv -f "$CAND" "$WORK/anyka_ipc" || fail candidate_rename
+    "$BB" sync
+    printf '%s\n' 'SD_CANDIDATE_REBUILT=1'
+fi
+[ "$(sha "$WORK/anyka_ipc")" = "$PATCHED" ] && [ -x "$WORK/anyka_ipc" ] || fail cached_candidate_validation
+printf '%s\n' 'SD_CANDIDATE_VERIFIED=1'
+"$BB" mount -o bind "$WORK/anyka_ipc" "$APP" >/dev/null 2>&1 || fail application_bind_mount
+"$BB" awk '$2=="/usr/bin/anyka_ipc"{fs=$3}END{exit(fs!="vfat")}' /proc/mounts || fail application_bind_not_sd
+[ "$(sha "$APP")" = "$PATCHED" ] || fail bound_application_hash
+printf '%s\n' 'APPLICATION_OVERLAY=vfat' 'PATCHED_APPLICATION_VERIFIED=1'
+if "$BB" pidof udhcpd >/dev/null 2>&1; then
+    "$BB" killall udhcpd >/dev/null 2>&1 || fail ap_dhcp_stop
+    "$BB" sleep 1
+fi
+if "$BB" pidof udhcpd >/dev/null 2>&1; then fail ap_dhcp_still_running; fi
+"$BB" ifconfig wlan0 0.0.0.0 up >/dev/null 2>&1 || fail interface_reset
+# Two stock clients, bounded sequentially. No DNS, public server, RTC writes.
+printf '%s\n' "$NTP_SERVER" > "$T/ntp.server" || fail ntp_config_copy
+cat > "$T/time-sync.sh" <<'TIME_EOF'
+#!/bin/sh
+PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+LD_LIBRARY_PATH=/lib:/usr/lib:/usr/local/lib
+LC_ALL=C
+export PATH LD_LIBRARY_PATH LC_ALL
+BB=/bin/busybox
+T=/tmp/lsc3
+server=$("$BB" cat "$T/ntp.server")
+status() {
+    printf '%s\n' "$*" > "$T/time.status.next" &&
+        "$BB" mv "$T/time.status.next" "$T/time.status"
+}
+utc() { "$BB" date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+valid_clock() {
+    year=$("$BB" date -u +%Y)
+    [ "$year" -ge 2020 ] 2>/dev/null && [ "$year" -le 2037 ] 2>/dev/null
+}
+# Publish completed diagnostic blocks atomically, recording bounded output.
+detail() {
+    printf 'DIAG_BLOCK=%s-%s\n' "$attempt" "$1"
+    printf 'CLIENT=%s RC=%s UTC_BEFORE=%s UTC_AFTER=%s\n' "$1" "$2" "$before" "$after"
+    "$BB" head -n 70 "$T/ntp.output"
+    printf 'END_DIAG_BLOCK=%s-%s\n' "$attempt" "$1"
+}
+attempt=0
+while :; do
+    wpa=$(wpa_cli -i wlan0 status 2>/dev/null | "$BB" awk -F= '/^wpa_state=/{print $2;exit}')
+    ip=$("$BB" ip -4 addr show dev wlan0 2>/dev/null | "$BB" awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+    if [ "$wpa" != COMPLETED ] || [ -z "$ip" ] || [ "$ip" = 0.0.0.0 ] || [ "$ip" = 172.14.10.1 ]; then
+        status "NTP_STATE=WAIT_WIFI ATTEMPT=$attempt UTC=$(utc)"
+        "$BB" sleep 5
+        continue
+    fi
+    attempt=$((attempt+1))
+    before=$(utc)
+    status "NTP_STATE=NATIVE_QUERY ATTEMPT=$attempt UTC_BEFORE=$before"
+    "$BB" timeout 25 /usr/bin/ntpclient -d -s -c 3 -i 5 -h "$server" > "$T/ntp.output" 2>&1
+    rc=$?
+    after=$(utc)
+    marker=$("$BB" awk '/set_time_to/{ok=1}END{print ok+0}' "$T/ntp.output")
+    detail ntpclient "$rc" > "$T/time.native.next"
+    "$BB" mv "$T/time.native.next" "$T/time.native"
+    if [ "$marker" = 1 ] && valid_clock; then
+        status "NTP_STATE=CLOCK_VALID CLIENT=ntpclient ATTEMPT=$attempt NTP_RC=$rc UTC_BEFORE=$before UTC_AFTER=$after"
+        printf 'NTP_SYNC_RESULT=VALID CLIENT=ntpclient UTC=%s\n' "$after"
+        "$BB" sync
+        "$BB" sleep 21600
+        continue
+    fi
+    # Alternative built-in BusyBox NTP client. Explicit -p avoids defaults;
+    # -n keeps it foreground, -q quits after sync, -d emits diagnostics.
+    # Do NOT start a server (-l) or run multiple clients concurrently.
+    before=$(utc)
+    status "NTP_STATE=BUSYBOX_QUERY ATTEMPT=$attempt UTC_BEFORE=$before"
+    "$BB" timeout 60 "$BB" ntpd -n -q -d -p "$server" > "$T/ntp.output" 2>&1
+    rc=$?
+    after=$(utc)
+    detail busybox_ntpd "$rc" > "$T/time.busybox.next"
+    "$BB" mv "$T/time.busybox.next" "$T/time.busybox"
+    if [ "$rc" = 0 ] && valid_clock; then
+        status "NTP_STATE=CLOCK_VALID CLIENT=busybox_ntpd ATTEMPT=$attempt NTP_RC=$rc UTC_BEFORE=$before UTC_AFTER=$after"
+        printf 'NTP_SYNC_RESULT=VALID CLIENT=busybox_ntpd UTC=%s\n' "$after"
+        "$BB" sync
+        "$BB" sleep 21600
+    else
+        status "NTP_STATE=RETRY ATTEMPT=$attempt NTP_RC=$rc UTC_BEFORE=$before UTC_AFTER=$after"
+        "$BB" sleep 30
+    fi
+done
+TIME_EOF
+"$BB" chmod 700 "$T/time-sync.sh" || fail time_worker_permission
+printf 'NTP_STATE=STARTING UTC=%s\n' "$("$BB" date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$T/time.status" || fail time_status_create
+cat > "$T/observe.sh" <<'OBS_EOF'
+#!/bin/sh
+PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+export PATH
+BB=/bin/busybox
+T=/tmp/lsc3
+seen=0
+led_done=0
+hw_seen=0
+tune_seen=0
+last_native=
+last_busybox=
+both=0
+stable=0
+onvif_attempted=0
+i=0
+printf '%s\n' 'OBSERVER_STARTED=1'
+listen() {
+    "$BB" awk -v port="$1" '$4=="0A" && $2 ~ (":" port "$") {n++} END{print n+0}' /proc/net/tcp
+}
+while [ "$i" -le 300 ]; do
+    app=0; "$BB" pidof anyka_ipc >/dev/null 2>&1 && app=1
+    wpa=$(wpa_cli -i wlan0 status 2>/dev/null | "$BB" awk -F= '/^wpa_state=/{print $2;exit}')
+    case "$wpa" in DISCONNECTED|INACTIVE|SCANNING|AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED|INTERFACE_DISABLED) ;; *) wpa=UNKNOWN;; esac
+    ip=$("$BB" ip -4 addr show dev wlan0 2>/dev/null | "$BB" awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+    ip=${ip:-none}
+    main=$(listen 0058); sub=$(listen 0059); factory=$(listen 022A); http=$(listen 1F90)
+    wsd=$("$BB" awk '$2 ~ /:0E76$/ {n++} END{print n+0}' /proc/net/udp)
+    mem=$("$BB" awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+    matches=0; "$BB" cmp -s "$T/enc.candidate" /etc/config/_ht_encrypt.bin && matches=1
+    printf 'T=%s APP=%s WPA=%s IP=%s RTSP88=%s RTSP89=%s RTSP554=%s HTTP8080=%s WSD3702=%s STORE_MATCH=%s MEM_KB=%s UTC=%s\n' "$i" "$app" "$wpa" "$ip" "$main" "$sub" "$factory" "$http" "$wsd" "$matches" "$mem" "$("$BB" date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    "$BB" cat "$T/time.status"
+    [ ! -f "$T/onvif.status" ] || "$BB" cat "$T/onvif.status"
+    if [ "$app" = 1 ] && [ "$hw_seen" = 0 ]; then
+        hw_seen=1
+        hw=0; "$BB" cmp -s "$T/hw.candidate" /etc/config/_ht_hw_settings.ini && hw=1
+        printf 'NATIVE_HW_TEMPLATE_MATCH=%s\n' "$hw"
+    fi
+    if [ "$tune_seen" = 0 ] && [ -f "$T/native-tuning.txt" ] && "$BB" grep -q '^NATIVE_TUNING_COMPLETE=1$' "$T/native-tuning.txt"; then
+        tune_seen=1
+        # The report is written in RAM by the native process; numeric values only.
+        "$BB" awk '/^(DAY_NIGHT|ANTI_FLICKER|BRIGHTNESS|CONTRAST|SHARPNESS|MIC_VOLUME|SPEAKER_VOLUME) requested=[0-9]+ / || /^NATIVE_TUNING_COMPLETE=1$/ {print}' "$T/native-tuning.txt"
+    fi
+    if [ "$app" = 1 ] && [ "$wpa" = COMPLETED ] && [ "$led_done" = 0 ]; then
+        led_done=1
+        if [ "$("$BB" cat "$T/status_led")" = off ]; then
+            # One request via the stock LED helper; no raw GPIO writes.
+            /bin/sh /usr/sbin/state_led.sh off >/dev/null 2>&1
+            printf 'STATUS_LED_OFF_RC=%s\n' "$?"
+            brightness=$("$BB" cat /sys/class/leds/state_led/brightness 2>/dev/null)
+            case "$brightness" in 0|1) printf 'STATUS_LED_BRIGHTNESS=%s\n' "$brightness";; *) printf 'STATUS_LED_BRIGHTNESS=unknown\n';; esac
+        fi
+    fi
+    if [ -f "$T/time.native" ]; then
+        snapshot=$("$BB" cat "$T/time.native")
+        id=$(printf '%s\n' "$snapshot" | "$BB" awk 'NR==1{print;exit}')
+        if [ "$id" != "$last_native" ]; then
+            printf '%s\n' "$snapshot"
+            last_native=$id
+        fi
+    fi
+    if [ -f "$T/time.busybox" ]; then
+        snapshot=$("$BB" cat "$T/time.busybox")
+        id=$(printf '%s\n' "$snapshot" | "$BB" awk 'NR==1{print;exit}')
+        if [ "$id" != "$last_busybox" ]; then
+            printf '%s\n' "$snapshot"
+            last_busybox=$id
+        fi
+    fi
+    if [ "$app" = 1 ] && [ "$wpa" = COMPLETED ] && [ "$ip" != none ] && [ "$ip" != 0.0.0.0 ] && [ "$ip" != 172.14.10.1 ]; then
+        seen=1
+        if [ "$main" -ge 1 ] && [ "$sub" -ge 1 ]; then both=1; stable=$((stable+1)); else stable=0; fi
+    else stable=0; fi
+    if [ "$onvif_attempted" = 0 ] && [ -s "$T/onvif.candidate" ] && [ -f "$T/onvif-start.sh" ] && [ "$stable" -ge 3 ]; then
+        year=$("$BB" date -u +%Y)
+        if [ "$year" -ge 2020 ] 2>/dev/null && [ "$year" -le 2037 ] 2>/dev/null && [ "$mem" -ge 8000 ] 2>/dev/null; then
+            onvif_attempted=1
+            /bin/sh "$T/onvif-start.sh" "$ip" </dev/null >/dev/null 2>&1 &
+            printf 'ONVIF_NATIVE_START_SCHEDULED=1\n'
+        fi
+    fi
+    "$BB" sync
+    [ "$i" = 300 ] && break
+    i=$((i+5)); "$BB" sleep 5
+done
+if [ "$onvif_attempted" = 0 ] && [ -f "$T/onvif.candidate" ]; then
+    "$BB" rm -f "$T/onvif.candidate" "$T/onvif-start.sh"
+    printf 'ONVIF_SERVICE_STATE=readiness_timeout\n' > "$T/onvif.status"
+    printf 'ONVIF_SERVICE_STATE=readiness_timeout\n'
+fi
+printf 'NATIVE_TUNING_REPORT_SEEN=%s\n' "$tune_seen"
+printf 'NATIVE_ASSOCIATION_SEEN=%s\nBOTH_LISTENERS_SEEN=%s\nFINAL_CONSECUTIVE_DUAL_SAMPLES=%s\nPROBE_COMPLETE=1\n' "$seen" "$both" "$stable"
+"$BB" sync
+OBS_EOF
+"$BB" chmod 700 "$T/observe.sh" || fail observer_permission
+"$BB" rm -f /tmp/_ht_ap_mode.conf || fail clear_ram_ap_marker
+printf '%s\n' 'AP_MARKER_CLEARED_IN_RAM=1' 'HANDOFF_TO_NATIVE_LOCAL_MEDIA_CANDIDATE=1' 'WATCH_WINDOW_SECONDS=300'
+"$BB" sync
+if [ "$NTP_SERVER" = off ]; then
+    printf '%s\n' 'NTP_STATE=DISABLED' > "$T/time.status"
+else
+    /bin/sh "$T/time-sync.sh" </dev/null &
+fi
+/bin/sh "$T/observe.sh" &
+exit 0

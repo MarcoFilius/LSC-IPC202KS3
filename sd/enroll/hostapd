@@ -1,0 +1,270 @@
+#!/bin/sh
+# IPC202KS3 v0.4 — owner-approved native enrollment commit; backup first.
+# Owner-only diagnostic; no flash programming, no cloud enrollment or shell service.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+LD_LIBRARY_PATH=/lib:/usr/lib:/usr/local/lib
+LC_ALL=C
+export PATH LD_LIBRARY_PATH LC_ALL
+BB=/bin/busybox
+SD=/mnt
+CFG="$SD/camera.conf"
+T=/tmp/lsc3
+LOG="$SD/ENROLL_COMMIT.TXT"
+INTENT="$SD/ENROLL_COMMIT_STARTED.TXT"
+BACKUP="$SD/PRIVATE_BACKUP_v04"
+RAM=0
+PHASE=prepare
+umask 077
+"$BB" awk '$2=="/mnt" && $3=="vfat" {ok=1} END{exit !ok}' /proc/mounts || exit 0
+[ -f "$SD/_ht_ap_mode.conf" ] || exit 0
+# Never repeat a previous attempt or overwrite its original report/backups.
+if [ -e "$INTENT" ] || [ -e "$BACKUP" ] || [ -e "$LOG" ]; then
+    printf '%s\n' 'Existing commit report/intent/backup; operation not repeated. Power off and review previous report.' > "$SD/ENROLL_SKIP.TXT"
+    "$BB" sync
+    while :; do "$BB" sleep 30; done
+fi
+exec > "$LOG" 2>&1 || exit 0
+printf '%s\n' 'IPC202KS3 backup-first native enrollment commit v0.4-public-rc' 'HOOK_ENTERED=1'
+poweroff_wait() {
+    printf '%s\n' 'POWER_OFF_REMOVE_SD=1'
+    "$BB" sync
+    # Keep stock application paused until the owner powers off. An intent
+    # marker prevents repetition even if hardware resets unexpectedly.
+    while :; do "$BB" sleep 30; done
+}
+ram_mounted() { "$BB" awk '$2=="/etc/config"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts; }
+fail() {
+    printf 'RESULT=FAIL\nREASON=%s\nCOMMIT_PHASE=%s\n' "$1" "$PHASE"
+    # Never attempt a restore or write to the real JFFS2 mount.
+    if [ "$RAM" = 1 ] && ram_mounted; then
+        [ ! -f "$T/enc.original" ] || "$BB" cp "$T/enc.original" /etc/config/_ht_encrypt.bin
+        [ ! -f "$T/sw.original" ] || "$BB" cp "$T/sw.original" /etc/config/_ht_sw_settings.ini
+        printf '%s\n' 'RAM_ROLLBACK_ATTEMPTED=1'
+    fi
+    [ ! -d "$T" ] || "$BB" rm -f "$T/credentials" "$T/native-helper" "$T/enc.work"
+    poweroff_wait
+}
+sha() { out=$("$BB" sha256sum "$1" 2>/dev/null) || return 1; printf '%s' "${out%% *}"; }
+[ "$("$BB" awk '/^Uid:/ {print $2; exit}' /proc/self/status)" = 0 ] || fail not_root
+printf '%s\n' 'ROOT_CONFIRMED=1'
+[ "$("$BB" cat /usr/share/BUNDLE)" = HT_IPC202KS3_GMI_TUYA_AK3918EV330 ] || fail wrong_bundle
+[ "$("$BB" cat /usr/share/VERSION)" = 6.2023.126.1351 ] || fail wrong_version
+[ "$(sha /usr/bin/anyka_ipc)" = 86a515a89a702005bc4b29f7506e0554b7484b2014cbe0ad37dd928c32b608a9 ] || fail wrong_application
+printf '%s\n' 'BUILD_MATCH=1' 'ANYKA_MATCH=1'
+[ "$(sha "$SD/ap-marker.awk")" = dbc673e4468d864eb5bfefb125c8e9286cfa9e8d57d1aa26ef3c986953dd7d77 ] || fail bad_ap_marker_validator
+[ "$("$BB" wc -c < "$SD/_ht_ap_mode.conf")" -le 1024 ] 2>/dev/null || fail ap_marker_too_large
+AP_PROGRAM=$("$BB" cat "$SD/ap-marker.awk") || fail ap_marker_validator_read
+"$BB" awk "$AP_PROGRAM" "$SD/_ht_ap_mode.conf" >/dev/null 2>&1 || fail invalid_ap_marker
+unset AP_PROGRAM
+"$BB" cmp -s /etc/config/hostapd.conf "$SD/_ht_ap_mode.conf" || fail ap_marker_mismatch
+printf '%s\n' 'AP_MARKER_VALID=1'
+[ "$(sha "$SD/enroll-main.patch")" = cee5e343b9677d07d1c4a1b9851cbcfe66681549c552bc42511623d6148ef814 ] || fail bad_main_patch
+[ "$(sha "$SD/enroll-path.patch")" = c4b1d283de5dab981fbb7c43119f658b20f03f782598bf790a20c64ae4690aa6 ] || fail bad_path_patch
+[ -f "$SD/ENROLL_CONFIRM.TXT" ] && [ "$("$BB" cat "$SD/ENROLL_CONFIRM.TXT")" = I_UNDERSTAND_PERSISTENT_WIFI_WRITE ] || fail persistent_write_not_confirmed
+printf '%s\n' 'PERSISTENT_WRITE_CONFIRMED=1'
+[ -f "$CFG" ] || fail missing_camera_conf
+[ "$("$BB" wc -c < "$CFG")" -le 4096 ] 2>/dev/null || fail config_too_large
+# Same input contract used in successful v0.2.1; no sourcing/eval.
+parse_config() {
+    "$BB" awk -v want="$1" '
+        {sub(/\r$/, "")}
+        /^[ \t]*($|#|;)/ {next}
+        $0=="[wifi]" {if (++section!=1) bad=1; next}
+        section==1 && /^ssid=/ {if (++s!=1) bad=1; ssid=substr($0,6); next}
+        section==1 && /^password=/ {if (++p!=1) bad=1; password=substr($0,10); next}
+        {bad=1}
+        END {
+          if (bad || section!=1 || s!=1 || p!=1 || length(ssid)<1 || length(ssid)>32 || ssid !~ /^[ -~]+$/ || ssid=="CHANGE_ME" || length(password)<8 || length(password)>63 || password !~ /^[ -~]+$/ || password ~ /["\\]/ || password=="CHANGE_ME") exit 1
+          if (want=="ssid") printf "%s",ssid
+          else if (want=="password") printf "%s",password
+          else exit 1
+        }' "$CFG"
+}
+SSID=$(parse_config ssid) || fail invalid_camera_conf
+PSK=$(parse_config password) || fail invalid_camera_conf
+printf '%s\n' 'CONFIG_VALID=1'
+[ -d /sys/class/net/wlan0 ] || fail wlan0_missing
+for proc in anyka_ipc daemon wpa_supplicant udhcpc; do
+    if "$BB" pidof "$proc" >/dev/null 2>&1; then fail unexpected_active_process; fi
+done
+# All candidate work is in the existing /tmp tmpfs, before the stock app.
+"$BB" awk '$2=="/tmp"{fs=$3}END{exit(fs!="tmpfs")}' /proc/mounts || fail tmp_not_ram
+"$BB" awk '$2=="/etc/config"{fs=$3}END{exit(fs!="jffs2")}' /proc/mounts || fail unexpected_config_mount
+[ ! -e "$T" ] || fail stale_temporary_directory
+FREE=$("$BB" awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+[ -n "$FREE" ] && [ "$FREE" -ge 12000 ] || fail insufficient_memory
+printf 'MEM_AVAILABLE_KB=%s\n' "$FREE"
+"$BB" mkdir -m 700 "$T" || fail tmp_mkdir
+"$BB" mkdir -m 700 "$T/config" || fail config_mkdir
+# Refuse symlinks/special files instead of following links into another store.
+SPECIAL=$("$BB" find /etc/config ! -type f ! -type d -print 2>/dev/null) || fail config_inventory
+[ -z "$SPECIAL" ] || fail unexpected_special_config_file
+"$BB" cp -a /etc/config/. "$T/config/" 2>/dev/null || fail config_copy
+[ -f "$T/config/_ht_encrypt.bin" ] && [ -f "$T/config/_ht_sw_settings.ini" ] || fail missing_native_store
+[ "$("$BB" wc -c < "$T/config/_ht_encrypt.bin")" -eq 2048 ] || fail encrypt_store_size
+"$BB" cmp -s /etc/config/_ht_encrypt.bin "$T/config/_ht_encrypt.bin" || fail encrypt_copy_mismatch
+"$BB" cmp -s /etc/config/_ht_sw_settings.ini "$T/config/_ht_sw_settings.ini" || fail sw_copy_mismatch
+"$BB" cp "$T/config/_ht_encrypt.bin" "$T/enc.original" || fail encrypt_backup
+"$BB" cp "$T/config/_ht_sw_settings.ini" "$T/sw.original" || fail sw_backup
+"$BB" cp "$T/enc.original" "$T/enc.work" || fail native_work_copy
+# Guard actual config syntax/section and unbound status. Never set bind flags.
+"$BB" awk '
+ /^[ \t]*\[/ {if($0 !~ /^[ \t]*\[config\][ \t]*\r?$/) bad=1; sections++}
+ /^[ \t]*bool_has_config_wifi[ \t]*=/ {n++; if($0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1}
+ /^[ \t]*bool_has_bind_service[ \t]*=/ {if($0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1; b++}
+ END{exit(bad || sections!=1 || n>1 || b>1)}' "$T/sw.original" || fail unexpected_sw_config
+# Candidate edits occur ONLY after /etc/config has been overmounted with RAM.
+"$BB" mount -o bind "$T/config" /etc/config >/dev/null 2>&1 || fail bind_mount_failed
+ram_mounted || fail bind_mount_not_ram
+RAM=1
+printf '%s\n' 'CONFIG_OVERLAY=tmpfs' 'PERSISTENT_CONFIG_HIDDEN=1'
+"$BB" sync
+# Input file exactly 2 x 64-byte NUL-padded records. No credential command args.
+{
+    printf '%s' "$SSID"
+    "$BB" dd if=/dev/zero bs=1 count=$((64-${#SSID})) 2>/dev/null
+    printf '%s' "$PSK"
+    "$BB" dd if=/dev/zero bs=1 count=$((64-${#PSK})) 2>/dev/null
+} > "$T/credentials" || fail credential_buffer
+unset SSID PSK
+[ "$("$BB" wc -c < "$T/credentials")" -eq 128 ] || fail credential_buffer_size
+# Prepare a disposable native executable in RAM. Its replacement main only
+# does the two AES record operations; its hardcoded encrypted-store path is
+# redirected from /etc/config to /tmp/lsc3/enc.work as a second safeguard.
+"$BB" cp /usr/bin/anyka_ipc "$T/native-helper" || fail helper_copy
+"$BB" dd if="$SD/enroll-main.patch" of="$T/native-helper" bs=1 seek=779932 conv=notrunc 2>/dev/null || fail helper_main_patch
+"$BB" dd if="$SD/enroll-path.patch" of="$T/native-helper" bs=1 seek=3752392 conv=notrunc 2>/dev/null || fail helper_path_patch
+[ "$(sha "$T/native-helper")" = 08293ddb175c79f0e4688a22310edde7c8007f2040aefa05cb5fc1defad12b16 ] || fail patched_helper_hash
+"$BB" chmod 700 "$T/native-helper" || fail helper_permissions
+printf '%s\n' 'TEMP_HELPER_VERIFIED=1'
+"$BB" sync
+"$BB" timeout 20 "$T/native-helper" w "$T/credentials" >/dev/null 2>&1
+rc=$?
+printf 'NATIVE_WRITE_RC=%s\n' "$rc"
+[ "$rc" = 0 ] || fail native_writer_failed
+[ "$("$BB" wc -c < "$T/enc.work")" -eq 2048 ] || fail candidate_size
+# Native setter zeroes one byte beyond its slot. Never use its whole output.
+# Rebuild from LIVE original, transplant ONLY slots 3 + 4, verify guards.
+"$BB" cp "$T/enc.original" "$T/enc.candidate" || fail rebuild_original
+"$BB" dd if="$T/enc.work" of="$T/enc.candidate" bs=64 skip=3 seek=3 count=2 conv=notrunc 2>/dev/null || fail rebuild_slots
+[ "$("$BB" wc -c < "$T/enc.candidate")" -eq 2048 ] || fail candidate_rebuild_size
+for pair in original candidate; do
+    "$BB" dd if="$T/enc.$pair" of="$T/$pair.prefix" bs=64 count=3 2>/dev/null || fail prefix_read
+    "$BB" dd if="$T/enc.$pair" of="$T/$pair.suffix" bs=64 skip=5 count=27 2>/dev/null || fail suffix_read
+done
+"$BB" cmp -s "$T/original.prefix" "$T/candidate.prefix" && "$BB" cmp -s "$T/original.suffix" "$T/candidate.suffix" || fail non_wifi_records_changed
+printf '%s\n' 'OTHER_30_SLOTS_UNCHANGED=1'
+# Second FRESH process loads the reconstructed candidate via native AES
+# init/decrypt, and compares both credentials against the private input.
+"$BB" cp "$T/enc.candidate" "$T/enc.work" || fail verify_copy
+"$BB" timeout 20 "$T/native-helper" v "$T/credentials" >/dev/null 2>&1
+rc=$?
+printf 'NATIVE_READBACK_RC=%s\n' "$rc"
+[ "$rc" = 0 ] || fail native_readback_failed
+"$BB" cmp -s "$T/enc.work" "$T/enc.candidate" || fail readback_modified_candidate
+printf '%s\n' 'NATIVE_CREDENTIAL_ROUNDTRIP=1'
+# Dispose of plaintext input and 5 MiB temporary executable before stock boot.
+"$BB" rm -f "$T/credentials" "$T/native-helper" "$T/enc.work" "$T/"*.prefix "$T/"*.suffix
+# Build SW settings with only one change: genuine local Wi-Fi configured.
+N=$("$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++}END{print n+0}' "$T/sw.original")
+if [ "$N" = 0 ]; then
+    "$BB" cp "$T/sw.original" "$T/sw.candidate" || fail sw_candidate_copy
+    printf '\nbool_has_config_wifi = 1\n' >> "$T/sw.candidate" || fail sw_candidate_append
+else
+    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{print "bool_has_config_wifi = 1";next}{print}' "$T/sw.original" > "$T/sw.candidate" || fail sw_candidate_set
+fi
+# Device identity and binding flags must be unchanged. Compare remaining lines.
+for pair in original candidate; do
+    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{next}/^[ \t]*$/{next}{print}' "$T/sw.$pair" > "$T/$pair.swguard" || fail sw_guard
+ done
+"$BB" cmp -s "$T/original.swguard" "$T/candidate.swguard" || fail other_settings_changed
+ram_mounted || fail overlay_lost
+"$BB" cp "$T/enc.candidate" /etc/config/_ht_encrypt.bin || fail overlay_encrypt
+"$BB" cp "$T/sw.candidate" /etc/config/_ht_sw_settings.ini || fail overlay_sw
+"$BB" cmp -s "$T/enc.candidate" /etc/config/_ht_encrypt.bin && "$BB" cmp -s "$T/sw.candidate" /etc/config/_ht_sw_settings.ini || fail overlay_readback
+printf '%s\n' 'RAM_WIFI_SETTINGS_READY=1' 'OTHER_SW_SETTINGS_UNCHANGED=1' 'NO_BIND_FLAG_SET=1'
+# Owner explicitly approved persistent settings commit after v0.3 succeeded.
+# Retain the ACTUAL current files, not a restored donor or old snapshot.
+# Use non-upgrade filenames inside a private SD subdirectory.
+PHASE=backup
+[ ! -e "$BACKUP" ] && [ ! -e "$INTENT" ] || fail preexisting_backup_or_intent
+"$BB" mkdir "$BACKUP" || fail backup_mkdir
+"$BB" cp "$T/enc.original" "$BACKUP/ht_encrypt.original" || fail backup_encrypt
+"$BB" cp "$T/sw.original" "$BACKUP/ht_sw_settings.original" || fail backup_sw
+"$BB" cmp -s "$T/enc.original" "$BACKUP/ht_encrypt.original" && "$BB" cmp -s "$T/sw.original" "$BACKUP/ht_sw_settings.original" || fail backup_readback
+{
+    printf '%s\n' 'PRIVATE OWNER RECOVERY DATA — DO NOT UPLOAD OR SHARE' 'IPC202KS3 native enrollment v0.4 pre-commit'
+    printf 'ENCRYPT_ORIGINAL_SHA256=%s\n' "$(sha "$BACKUP/ht_encrypt.original")"
+    printf 'SW_ORIGINAL_SHA256=%s\n' "$(sha "$BACKUP/ht_sw_settings.original")"
+} > "$BACKUP/README_PRIVATE.TXT" || fail backup_manifest
+"$BB" sync
+"$BB" cmp -s "$T/enc.original" "$BACKUP/ht_encrypt.original" && "$BB" cmp -s "$T/sw.original" "$BACKUP/ht_sw_settings.original" || fail backup_after_sync
+printf '%s\n' 'PRIVATE_BACKUP_VERIFIED=1'
+# No stock app/daemon or station networking is running while service.sh is
+# blocked in this hook. Stop the stock boot AP DHCP server as a precaution.
+for proc in anyka_ipc daemon wpa_supplicant udhcpc; do
+    if "$BB" pidof "$proc" >/dev/null 2>&1; then fail unexpected_active_process_before_commit; fi
+done
+if "$BB" pidof udhcpd >/dev/null 2>&1; then
+    "$BB" killall udhcpd >/dev/null 2>&1 || fail ap_dhcp_stop
+    "$BB" sleep 1
+fi
+if "$BB" pidof udhcpd >/dev/null 2>&1; then fail ap_dhcp_still_running; fi
+# Leave the temporary whole-CONFIG overlay and verify the actual JFFS2
+# backing files still match EXACTLY the preflight snapshot before any write.
+PHASE=unmount_ram
+ram_mounted || fail overlay_lost_before_commit
+"$BB" umount /etc/config 2>/dev/null || fail overlay_unmount_failed
+RAM=0
+"$BB" awk '$2=="/etc/config"{fs=$3}END{exit(fs!="jffs2")}' /proc/mounts || fail original_config_not_jffs2
+E=/etc/config/_ht_encrypt.bin
+S=/etc/config/_ht_sw_settings.ini
+[ -f "$E" ] && [ ! -L "$E" ] && [ -f "$S" ] && [ ! -L "$S" ] || fail live_store_type
+"$BB" cmp -s "$E" "$T/enc.original" && "$BB" cmp -s "$S" "$T/sw.original" || fail live_config_changed_during_trial
+printf '%s\n' 'LIVE_ORIGINAL_REVERIFIED=1'
+AVAIL=$("$BB" df -k /etc/config 2>/dev/null | "$BB" awk '$NF=="/etc/config"{print $(NF-2)}')
+case "$AVAIL" in ''|*[!0-9]*) fail config_space_unknown;; esac
+[ "$AVAIL" -ge 16 ] || fail insufficient_config_space
+printf 'CONFIG_FREE_KB=%s\n' "$AVAIL"
+ES=/etc/config/.lsc_enroll_enc.new
+SS=/etc/config/.lsc_enroll_sw.new
+[ ! -e "$ES" ] && [ ! -L "$ES" ] && [ ! -e "$SS" ] && [ ! -L "$SS" ] || fail unexpected_staging_files
+# One-shot intent persists on SD before any write to the real config.
+PHASE=intent
+printf '%s\n' 'INTENT=1' 'DO NOT RETRY; review ENROLL_COMMIT.TXT.' > "$INTENT" || fail intent_write
+"$BB" sync
+[ -s "$INTENT" ] || fail intent_missing
+printf '%s\n' 'COMMIT_INTENT_SYNCED=1'
+# Same-directory staging files preserve current permissions/ownership.
+# This allows each JFFS2 rename to replace one whole verified file.
+PHASE=staging
+"$BB" cp -p "$E" "$ES" || fail stage_encrypt_create
+"$BB" cat "$T/enc.candidate" > "$ES" || fail stage_encrypt_write
+"$BB" cp -p "$S" "$SS" || fail stage_sw_create
+"$BB" cat "$T/sw.candidate" > "$SS" || fail stage_sw_write
+"$BB" cmp -s "$ES" "$T/enc.candidate" && "$BB" cmp -s "$SS" "$T/sw.candidate" || fail staged_readback
+"$BB" sync
+"$BB" cmp -s "$ES" "$T/enc.candidate" && "$BB" cmp -s "$SS" "$T/sw.candidate" || fail staged_after_sync
+"$BB" cmp -s "$E" "$T/enc.original" && "$BB" cmp -s "$S" "$T/sw.original" || fail live_changed_before_rename
+printf '%s\n' 'STAGED_CANDIDATES_VERIFIED=1'
+# Credentials FIRST: if power is interrupted here the original (disabled)
+# Wi-Fi flag remains in place. Flag LAST. No automatic retry or rollback
+# after an uncertain persistent write; preserve the private backup/report.
+PHASE=credential_rename_attempt
+"$BB" mv -f "$ES" "$E" || fail credential_rename
+"$BB" sync
+"$BB" cmp -s "$E" "$T/enc.candidate" || fail credential_readback
+PHASE=credential_verified
+printf '%s\n' 'CREDENTIAL_COMMIT_VERIFIED=1'
+"$BB" sync
+"$BB" cmp -s "$S" "$T/sw.original" && "$BB" cmp -s "$SS" "$T/sw.candidate" || fail flag_precommit_guard
+PHASE=flag_rename_attempt
+"$BB" mv -f "$SS" "$S" || fail flag_rename
+"$BB" sync
+"$BB" cmp -s "$E" "$T/enc.candidate" && "$BB" cmp -s "$S" "$T/sw.candidate" || fail final_persistent_readback
+"$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++;if($0 !~ /=[ \t]*1[ \t]*\r?$/)bad=1}END{exit(bad||n!=1)}' "$S" || fail final_flag_verification
+[ ! -e "$ES" ] && [ ! -e "$SS" ] || fail staging_leftover
+PHASE=complete
+printf '%s\n' 'WIFI_FLAG_COMMIT_VERIFIED=1' 'PERSISTENT_READBACK_VERIFIED=1' 'RESULT=SUCCESS' 'PROBE_COMPLETE=1'
+"$BB" sync
+poweroff_wait

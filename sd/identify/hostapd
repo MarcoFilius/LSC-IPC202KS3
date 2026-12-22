@@ -1,0 +1,45 @@
+#!/bin/sh
+# Identify only. No application patch, flash programming, Wi-Fi enrollment,
+# credentials dump or service startup. The stock AP marker copy happens BEFORE us.
+PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+LC_ALL=C
+export PATH LC_ALL
+BB=/bin/busybox
+SD=/mnt
+LOG="$SD/FIRMWARE_CHECK.TXT"
+umask 077
+"$BB" awk '$2=="/mnt" && $3=="vfat"{ok=1}END{exit !ok}' /proc/mounts || exit 0
+[ -f "$SD/_ht_ap_mode.conf" ] || exit 0
+exec > "$LOG" 2>&1 || exit 0
+printf '%s\n' 'LSC IPC202KS3 compatibility probe public RC' 'HOOK_ENTERED=1'
+finish() {
+    printf 'RESULT=%s\nPOWER_OFF_REMOVE_SD=1\n' "$1"
+    "$BB" sync
+    while :; do "$BB" sleep 30; done
+}
+sha() { out=$("$BB" sha256sum "$1" 2>/dev/null) || return 1; printf '%s' "${out%% *}"; }
+root=$("$BB" awk '/^Uid:/{print $2;exit}' /proc/self/status)
+[ "$root" = 0 ] || { printf '%s\n' 'ROOT_CONFIRMED=0'; finish INCOMPATIBLE; }
+printf '%s\n' 'ROOT_CONFIRMED=1'
+bundle=$("$BB" cat /usr/share/BUNDLE 2>/dev/null)
+version=$("$BB" cat /usr/share/VERSION 2>/dev/null)
+actual=$(sha /usr/bin/anyka_ipc)
+# Only emit expected metadata or a bounded identifier; never dump config contents.
+safe() { printf '%s\n' "$1" | "$BB" awk 'NR==1 && length($0)<=128 && $0~/^[A-Za-z0-9._-]+$/{v=$0} END{if(NR==1 && v!="")print v;else print "unknown"}'; }
+printf 'BUNDLE=%s\nVERSION=%s\nANYKA_SHA256=%s\n' "$(safe "$bundle")" "$(safe "$version")" "$(safe "$actual")"
+[ "$bundle" = HT_IPC202KS3_GMI_TUYA_AK3918EV330 ] && [ "$version" = 6.2023.126.1351 ] || { printf '%s\n' 'BUILD_MATCH=0'; finish INCOMPATIBLE; }
+printf '%s\n' 'BUILD_MATCH=1'
+[ "$actual" = 86a515a89a702005bc4b29f7506e0554b7484b2014cbe0ad37dd928c32b608a9 ] || { printf '%s\n' 'ANYKA_MATCH=0'; finish INCOMPATIBLE; }
+printf '%s\n' 'ANYKA_MATCH=1'
+[ "$(sha "$SD/ap-marker.awk")" = dbc673e4468d864eb5bfefb125c8e9286cfa9e8d57d1aa26ef3c986953dd7d77 ] || finish INVALID_MARKER
+[ "$("$BB" wc -c < "$SD/_ht_ap_mode.conf")" -le 1024 ] 2>/dev/null || finish INVALID_MARKER
+AP_PROGRAM=$("$BB" cat "$SD/ap-marker.awk") || finish INVALID_MARKER
+"$BB" awk "$AP_PROGRAM" "$SD/_ht_ap_mode.conf" >/dev/null 2>&1 || finish INVALID_MARKER
+unset AP_PROGRAM
+printf '%s\n' 'AP_MARKER_VALID=1'
+"$BB" cmp -s /etc/config/hostapd.conf "$SD/_ht_ap_mode.conf" || finish AP_COPY_MISMATCH
+printf '%s\n' 'AP_CONFIG_MATCHES_MARKER=1'
+"$BB" awk '$2=="/tmp"{t=$3} $2=="/etc/config"{c=$3} END{exit(t!="tmpfs" || c!="jffs2")}' /proc/mounts || finish INCOMPATIBLE_MOUNTS
+[ -d /sys/class/net/wlan0 ] || finish WLAN_MISSING
+printf '%s\n' 'EXPECTED_MOUNTS=1' 'WLAN0_PRESENT=1'
+finish COMPATIBLE

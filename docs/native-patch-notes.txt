@@ -1,0 +1,56 @@
+v0.9.0: all v0.8.1 media patch files and hashes unchanged. ONVIF uses stock service, SHA-checked native processes and RAM configuration overlay only. RTSP Authorization parsing at 0x39a7a0 is a no-op; no native auth API. ONVIF CGI auth precheck and startup are separate from ARM media patches.
+
+LSC IPC202KS3 v0.8.1 — build-specific patch evidence
+===================================================
+Original anyka_ipc SHA-256:
+86a515a89a702005bc4b29f7506e0554b7484b2014cbe0ad37dd928c32b608a9
+ARM little-endian ET_EXEC. Addresses below are virtual addresses. For code
+here subtract 0x10000 to obtain the file offset. No original executable or
+firmware image is distributed. All writes are to a verified SD-backed copy.
+
+Native image and audio controls:
+0xcb878 ht_tuya_func_set_video_brightness(0..100)
+0xcb8c0 ht_tuya_func_set_video_contrast(0..100)
+0xcb908 ht_tuya_func_set_video_sharpness(0..100)
+These stock functions subtract 50 and invoke ht_video_codec_set_effect with
+native IDs 1, 3, 4. Getter ht_video_codec_get_effect (0xc3fc0) reads the
+SDK value; the report adds 50. It is not direct optical measurement.
+0xcb73c ht_tuya_func_set_basic_anti_flicker(50 or 60 Hz), invokes
+ht_video_codec_set_effect(7, Hz). The getter for effect 7 calls isp_get_hz.
+The anti-flicker setting is applied before image adjustments; its absence
+leaves the native frequency untouched. The stub uses ARM PC-relative ADD
+for embedded string addresses and a common log helper.
+0xb439c ht_night_mode_set_irled_mode: 1 triggers day path, 2 night path
+(under native IR illumination mode; traced through 0xb2694).
+0xa8e68 ht_audio_codec_set_ai_volume (0..10 candidate, default unchanged)
+0xa8f14 ht_audio_codec_get_ai_volume, native normalized readback
+0xa8d78 ht_audio_codec_set_ao_volume (0..10 per IPC_APP_set_ipc_lullaby_volume)
+0x8b350 ht_config_get_int(1, key, &out, -1), reads hardware INI.
+
+The local tuning stub is 910 bytes in the original 932-byte cloud-start
+function region at 0xcd830, bypassed in the verified v0.7.2 local mode.
+The only direct branch reference from outside that original function is
+main at 0xcecb0, after the stock media and night-mode initializers. When
+explicitly requested by camera.conf, the call targets the new local stub
+instead; main's existing skip of cloud-start result handling is retained.
+The stub reads validated `lsc_` keys in the RAM hardware INI, requests only
+specified settings, records numeric native diagnostics in RAM, and calls the
+same ht_tuya_av_capture_start (0xccfbc) used by the proven local pipeline.
+The stock SDK cloud-start implementation is NOT invoked. The stub uses the
+stock libc FILE calls only for its numeric log and still hands off when the
+log cannot be opened. Absent or out-of-range values are skipped.
+
+Video-only option: replace the native rtsp_set_audio call at 0x3935ec with
+NOP (session audio codec field remains zero from rtsp_new_session; SDP builder
+skips the audio section when this field is zero). NOP the encoded-audio callback
+registration at 0xcd00c, which otherwise supplies RTP audio. No audio process
+replacement and no microphone privacy guarantee.
+
+The 16 hashes in hostapd independently identify all combinations of timezone
+patch, OSD enable, RTSP audio enable, and optional tuning stub. The four
+variants with audio on and tuning absent are byte-for-byte identical to v0.7.2.
+The exact tested Wi-Fi, RTSP start, NTP and OSD base paths are unchanged.
+Physical v0.8.0 log confirmed brightness request 0 and SDK readback 5,
+consistent with native AE offset clamping. Static and mock-instruction test
+evidence only for new v0.8.1 anti-flicker feature; hardware
+confirmation is needed. No claims of native RTSP authentication or saturation.

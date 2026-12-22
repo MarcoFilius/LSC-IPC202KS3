@@ -1,0 +1,51 @@
+name: Compatibility or test report
+description: Report an exact firmware match or failure on a device you own
+body:
+  - type: checkboxes
+    attributes:
+      label: Please confirm
+      options:
+        - label: I own the camera, reviewed the AP rewrite and enrollment risks, and kept it isolated from WAN.
+          required: true
+        - label: I have removed passwords, SSIDs, private IPs, MACs, serials, IDs, logs, and all private backups or firmware dumps from this report.
+          required: true
+  - type: input
+    attributes:
+      label: BUNDLE from identification check
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: VERSION
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Original anyka_ipc SHA-256
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Stage
+      options:
+        - Identify
+        - RAM trial
+        - Persistent enrollment
+        - SD-less boot
+        - Control/RTSP
+        - ONVIF
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: AP marker provenance (do not share the marker)
+      options:
+        - Privately recovered original from this camera
+        - Privately generated
+        - Unknown
+  - type: textarea
+    attributes:
+      label: Observed result and redacted reason/state codes
+      description: Include only the result and explicit error or state codes (no raw log or config attachment).
+    validations:
+      required: true

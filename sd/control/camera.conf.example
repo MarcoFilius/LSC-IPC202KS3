@@ -1,0 +1,71 @@
+# LSC IPC202KS3 local control v0.9.0. Edit this file only; reboot to apply.
+# All settings are volatile when booted from this SD. No cloud account.
+[wifi]
+# stored = use already enrolled native credentials
+# sd = use the SSID and password below, RAM only, on every SD boot
+mode=stored
+#ssid=YOUR_WIFI
+#password=YOUR_PASSWORD
+
+[time]
+# Private IPv4 NTP server, or off; no public fallback
+ntp_server=off
+# UTC, Europe/Madrid, or a POSIX TZ string (e.g. EST5EDT,M3.2.0/2,M11.1.0/2)
+timezone=UTC
+
+[main]
+resolution=2304x1296
+codec=h265
+fps=15
+gop=30
+bitrate=768
+max_bitrate=768
+rate_control=cbr
+
+[sub]
+resolution=640x360
+codec=h264
+fps=10
+gop=30
+bitrate=512
+max_bitrate=512
+rate_control=vbr
+
+[image]
+# Native sensor inversion (stock=1 on this exact model)
+sensor_inverted=1
+# IR illumination mode; auto is a native enum but not yet hardware tested.
+night_mode=ir
+# Stock status LED, or off (one-time request after connection)
+status_led=stock
+# Automatic native switching, or forced day/night (requires night_mode=ir).
+day_night=auto
+# stock or mains anti-flicker frequency 50 / 60 Hz according to local mains frequency.
+anti_flicker=stock
+# stock = leave ISP as shipped, or 0..100. 50 is native neutral adjustment.
+brightness=stock
+contrast=stock
+sharpness=stock
+
+[audio]
+# 0 = video-only RTSP on both streams, 1 = native audio track.
+rtsp_enabled=1
+# stock or native volume 0..10. 0 requests mute; not a hardware privacy guarantee.
+mic_volume=stock
+speaker_volume=stock
+
+[osd]
+enabled=1
+# ymd=YYYY-MM-DD, dmy=DD/MM/YYYY, mdy=MM/DD/YYYY
+date_format=ymd
+time_format=24h
+
+[onvif]
+# Optional original firmware ONVIF Media1 / WS-Discovery; disabled by default.
+# For the first two-profile test set both [main] and [sub] codec=h264.
+# Set a private username and unique password (12..48 characters: letters,
+# digits, and . _ @ + -). ONVIF credentials do NOT protect RTSP streams.
+# Requires valid local time, both streams listening and available RAM.
+enabled=0
+#username=YOUR_ONVIF_USER
+#password=YOUR_ONVIF_PASSWORD

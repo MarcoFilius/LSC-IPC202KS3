@@ -1,0 +1,5 @@
+# Local Wi-Fi test. Edit both values on your PC; do not send this file back.
+# Use a WPA2-Personal test AP, Internet blocked. No quotes around values.
+[wifi]
+ssid=CHANGE_ME
+password=CHANGE_ME
