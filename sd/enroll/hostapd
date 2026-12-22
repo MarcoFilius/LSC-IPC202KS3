@@ -14,6 +14,7 @@ INTENT="$SD/ENROLL_COMMIT_STARTED.TXT"
 BACKUP="$SD/PRIVATE_BACKUP_v04"
 RAM=0
 PHASE=prepare
+SW_REPAIRED=0
 umask 077
 "$BB" awk '$2=="/mnt" && $3=="vfat" {ok=1} END{exit !ok}' /proc/mounts || exit 0
 [ -f "$SD/_ht_ap_mode.conf" ] || exit 0
@@ -24,7 +25,7 @@ if [ -e "$INTENT" ] || [ -e "$BACKUP" ] || [ -e "$LOG" ]; then
     while :; do "$BB" sleep 30; done
 fi
 exec > "$LOG" 2>&1 || exit 0
-printf '%s\n' 'IPC202KS3 backup-first native enrollment commit v0.4-public-rc' 'HOOK_ENTERED=1'
+printf '%s\n' 'IPC202KS3 backup-first native enrollment commit v0.9.1-public-rc' 'HOOK_ENTERED=1'
 poweroff_wait() {
     printf '%s\n' 'POWER_OFF_REMOVE_SD=1'
     "$BB" sync
@@ -107,12 +108,120 @@ SPECIAL=$("$BB" find /etc/config ! -type f ! -type d -print 2>/dev/null) || fail
 "$BB" cp "$T/config/_ht_encrypt.bin" "$T/enc.original" || fail encrypt_backup
 "$BB" cp "$T/config/_ht_sw_settings.ini" "$T/sw.original" || fail sw_backup
 "$BB" cp "$T/enc.original" "$T/enc.work" || fail native_work_copy
-# Guard actual config syntax/section and unbound status. Never set bind flags.
+# Guard the known stock or verified sectionless reset format. No bind changes.
+sw_guard() {
 "$BB" awk '
- /^[ \t]*\[/ {if($0 !~ /^[ \t]*\[config\][ \t]*\r?$/) bad=1; sections++}
- /^[ \t]*bool_has_config_wifi[ \t]*=/ {n++; if($0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1}
- /^[ \t]*bool_has_bind_service[ \t]*=/ {if($0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1; b++}
- END{exit(bad || sections!=1 || n>1 || b>1)}' "$T/sw.original" || fail unexpected_sw_config
+ /^[ \t]*(#|;|\r?$)/ {next}
+ /^[ \t]*\[/ {if($0 !~ /^[ \t]*\[config\][ \t]*\r?$/ || ++sections!=1) bad=1; next}
+ /^[ \t]*[a-z][a-z0-9_]*[ \t]*=/ {
+     if(sections!=1 || $0~/\\[ \t\r]*$/) bad=1
+     key=$0; sub(/^[ \t]*/,"",key); sub(/[ \t]*=.*/,"",key)
+     if(++seen[key]>1) bad=1
+     if(key=="bool_has_config_wifi" && $0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1
+     if(key=="bool_has_bind_service" && $0 !~ /=[ \t]*0[ \t]*\r?$/) bad=1
+     next
+ }
+ {bad=1}
+ END{exit(bad || sections!=1)}' "$1"
+}
+if sw_guard "$T/sw.original"; then
+    "$BB" cp "$T/sw.original" "$T/sw.baseline" || fail sw_baseline_copy
+    printf '%s\n' 'SW_FORMAT=standard'
+else
+    printf '%s\n' 'SW_FORMAT=unexpected'
+    [ "$("$BB" wc -c < "$T/sw.original")" -le 65536 ] || fail sw_file_too_large
+    "$BB" awk '
+# Classify file structure and compare aliases, never print raw lines or values.
+{
+    if($0~/^:*config:[a-z][a-z0-9_]*[ \t]*=/) {
+        row=$0; sub(/^:*config:/,"",row); key=row; sub(/[ \t]*=.*/,"",key)
+        label=$0; sub(/[ \t]*=.*/,"",label); if(++seen[label]>1) duplicates++
+        if($0~/^config:/) {flat++; active[key]=row}
+        else {alias++; d=length(label)-length(key)-7; if(d>maxdepth)maxdepth=d; alias_key[NR]=key; alias_row[NR]=row}
+    }
+    else if($0~/^[ \t]*[a-z][a-z0-9_]*[ \t]*=/) plain++
+    else if($0~/^[ \t]*\[/) section++
+    else if($0~/^[ \t]*$/) blank++
+    else other++
+    line=$0; sub(/^[ \t]*/,"",line); lc=tolower(line)
+    if(lc~/bool_has_bind_service/){
+        bind++
+        if(lc~/^(:*config:)?bool_has_bind_service[ \t]*=[ \t]*0[ \t]*\r?$/) bind0++
+        else if(lc~/^(:*config:)?bool_has_bind_service[ \t]*=[ \t]*1[ \t]*\r?$/) bind1++
+        else bindother++
+    }
+    if(lc~/bool_has_config_wifi/){
+        wifi++
+        if(lc~/^(:*config:)?bool_has_config_wifi[ \t]*=[ \t]*0[ \t]*\r?$/) wifi0++
+        else if(lc~/^(:*config:)?bool_has_config_wifi[ \t]*=[ \t]*1[ \t]*\r?$/) wifi1++
+        else wifiother++
+    }
+}
+END {
+    for(i in alias_key) {k=alias_key[i]; if(!(k in active))orphans++; else if(active[k]!=alias_row[i])mismatch++}
+    printf "SW_FLAT_CONFIG_ASSIGNMENTS=%d\nSW_COLON_ALIAS_ASSIGNMENTS=%d\nSW_COLON_ALIAS_MAX_DEPTH=%d\nSW_ALIAS_ORPHANS=%d\nSW_ALIAS_VALUE_MISMATCHES=%d\nSW_DUPLICATE_EXACT_KEYS=%d\n",flat,alias,maxdepth,orphans,mismatch,duplicates
+    printf "SW_UNPREFIXED_ASSIGNMENTS=%d\nSW_SECTION_LINES=%d\nSW_BLANK_LINES=%d\nSW_OTHER_LINES=%d\n",plain,section,blank,other
+    printf "SW_BIND_MATCHES=%d\nSW_BIND_ZERO=%d\nSW_BIND_ONE=%d\nSW_BIND_OTHER=%d\n",bind,bind0,bind1,bindother
+    printf "SW_WIFI_MATCHES=%d\nSW_WIFI_ZERO=%d\nSW_WIFI_ONE=%d\nSW_WIFI_OTHER=%d\n",wifi,wifi0,wifi1,wifiother
+}
+' "$T/sw.original" || fail sw_shape_read
+    # Restrict normalization to the precise native sectionless serialization.
+    "$BB" awk '
+# Accept only native sectionless config:<key> lines and exact aliases
+# produced by the empty-section parser (leading colon(s)).
+# Preserve canonical order and every byte of its setting lines.
+BEGIN { print "[config]" }
+{
+    if (length($0)>2048 || $0 ~ /[^\t -~]/ || $0 ~ /\\[ \t]*$/ || $0 !~ /^:*config:[a-z][a-z0-9_]*[ \t]*=/) {bad=1; next}
+    line=$0; sub(/^:*config:/,"",line)
+    key=line; sub(/[ \t]*=.*/,"",key)
+    label=$0; sub(/[ \t]*=.*/,"",label)
+    if (++seen[label]>1 || length(label)>160 || length(label)-length(key)>32) {bad=1; next}
+    if (key=="bool_has_bind_service" && line !~ /=[ \t]*0[ \t]*$/) {bad=1; next}
+    if (key=="bool_has_config_wifi" && line !~ /=[ \t]*[01][ \t]*$/) {bad=1; next}
+    if ($0 ~ /^config:/) {active[key]=line; print line; n++}
+    else {alias_key[label]=key; alias_line[label]=line; aliases++}
+}
+END {
+    for (label in alias_key) {
+        k=alias_key[label]
+        if (!(k in active) || active[k]!=alias_line[label]) bad=1
+    }
+    if (bad || !n) exit 1
+}
+' "$T/sw.original" > "$T/sw.baseline" || fail unsupported_reset_sw_format
+    # Reverse the representation change and require an exact byte-for-byte match.
+    REVERSE_PROGRAM='
+# Reconstruct the original exact native serialization using the repaired
+# canonical settings and the original key-prefix layout.
+FNR==NR {
+    if(FNR==1){if($0!="[config]")bad=1;next}
+    key=$0;sub(/[ \t]*=.*/,"",key)
+    if(key in canonical)bad=1
+    canonical[key]=$0;next
+}
+{
+    if(!match($0,/^:*config:/)){bad=1;next}
+    prefix=substr($0,1,RLENGTH)
+    key=substr($0,RLENGTH+1);sub(/[ \t]*=.*/,"",key)
+    if(!(key in canonical)){bad=1;next}
+    print prefix canonical[key]
+}
+END{if(bad)exit 1}
+'
+    "$BB" awk "$REVERSE_PROGRAM" "$T/sw.baseline" "$T/sw.original" > "$T/sw.roundtrip" || fail sw_format_roundtrip
+    unset REVERSE_PROGRAM
+    "$BB" cmp -s "$T/sw.original" "$T/sw.roundtrip" || fail sw_format_roundtrip
+    sw_guard "$T/sw.baseline" || fail normalized_sw_config_invalid
+    printf '%s\n' 'SW_FORMAT=flat_config_prefix_repaired' 'SW_FORMAT_ROUNDTRIP=1'
+    [ -f "$SD/RESET_FORMAT_CONFIRM.TXT" ] && [ "$("$BB" cat "$SD/RESET_FORMAT_CONFIRM.TXT")" = I_UNDERSTAND_PERSISTENT_SW_FORMAT_REPAIR ] || fail reset_format_repair_not_confirmed
+    SW_REPAIRED=1
+    printf '%s\n' 'PERSISTENT_SW_FORMAT_REPAIR_CONFIRMED=1' 'SW_NORMALIZATION_TARGET=PERSISTENT_CANDIDATE'
+    "$BB" rm -f "$T/sw.roundtrip"
+fi
+"$BB" cmp -s /etc/config/_ht_sw_settings.ini "$T/sw.original" || fail live_sw_changed_before_overlay
+printf '%s\n' 'PERSISTENT_SW_ORIGINAL_VERIFIED=1'
+
 # Candidate edits occur ONLY after /etc/config has been overmounted with RAM.
 "$BB" mount -o bind "$T/config" /etc/config >/dev/null 2>&1 || fail bind_mount_failed
 ram_mounted || fail bind_mount_not_ram
@@ -165,19 +274,19 @@ printf 'NATIVE_READBACK_RC=%s\n' "$rc"
 printf '%s\n' 'NATIVE_CREDENTIAL_ROUNDTRIP=1'
 # Dispose of plaintext input and 5 MiB temporary executable before stock boot.
 "$BB" rm -f "$T/credentials" "$T/native-helper" "$T/enc.work" "$T/"*.prefix "$T/"*.suffix
-# Build SW settings with only one change: genuine local Wi-Fi configured.
-N=$("$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++}END{print n+0}' "$T/sw.original")
+# Build from the verified baseline; the only semantic change is local Wi-Fi configured.
+N=$("$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++}END{print n+0}' "$T/sw.baseline")
 if [ "$N" = 0 ]; then
-    "$BB" cp "$T/sw.original" "$T/sw.candidate" || fail sw_candidate_copy
+    "$BB" cp "$T/sw.baseline" "$T/sw.candidate" || fail sw_candidate_copy
     printf '\nbool_has_config_wifi = 1\n' >> "$T/sw.candidate" || fail sw_candidate_append
 else
-    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{print "bool_has_config_wifi = 1";next}{print}' "$T/sw.original" > "$T/sw.candidate" || fail sw_candidate_set
+    "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{print "bool_has_config_wifi = 1";next}{print}' "$T/sw.baseline" > "$T/sw.candidate" || fail sw_candidate_set
 fi
 # Device identity and binding flags must be unchanged. Compare remaining lines.
-for pair in original candidate; do
+for pair in baseline candidate; do
     "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{next}/^[ \t]*$/{next}{print}' "$T/sw.$pair" > "$T/$pair.swguard" || fail sw_guard
  done
-"$BB" cmp -s "$T/original.swguard" "$T/candidate.swguard" || fail other_settings_changed
+"$BB" cmp -s "$T/baseline.swguard" "$T/candidate.swguard" || fail other_settings_changed
 ram_mounted || fail overlay_lost
 "$BB" cp "$T/enc.candidate" /etc/config/_ht_encrypt.bin || fail overlay_encrypt
 "$BB" cp "$T/sw.candidate" /etc/config/_ht_sw_settings.ini || fail overlay_sw
@@ -193,7 +302,8 @@ PHASE=backup
 "$BB" cp "$T/sw.original" "$BACKUP/ht_sw_settings.original" || fail backup_sw
 "$BB" cmp -s "$T/enc.original" "$BACKUP/ht_encrypt.original" && "$BB" cmp -s "$T/sw.original" "$BACKUP/ht_sw_settings.original" || fail backup_readback
 {
-    printf '%s\n' 'PRIVATE OWNER RECOVERY DATA — DO NOT UPLOAD OR SHARE' 'IPC202KS3 native enrollment v0.4 pre-commit'
+    printf '%s\n' 'PRIVATE OWNER RECOVERY DATA — DO NOT UPLOAD OR SHARE' 'IPC202KS3 native enrollment v0.9.1-public-rc pre-commit'
+    printf 'SW_ORIGINAL_FORMAT_REPAIR=%s\n' "${SW_REPAIRED:-0}"
     printf 'ENCRYPT_ORIGINAL_SHA256=%s\n' "$(sha "$BACKUP/ht_encrypt.original")"
     printf 'SW_ORIGINAL_SHA256=%s\n' "$(sha "$BACKUP/ht_sw_settings.original")"
 } > "$BACKUP/README_PRIVATE.TXT" || fail backup_manifest
@@ -265,6 +375,7 @@ PHASE=flag_rename_attempt
 "$BB" awk '/^[ \t]*bool_has_config_wifi[ \t]*=/{n++;if($0 !~ /=[ \t]*1[ \t]*\r?$/)bad=1}END{exit(bad||n!=1)}' "$S" || fail final_flag_verification
 [ ! -e "$ES" ] && [ ! -e "$SS" ] || fail staging_leftover
 PHASE=complete
+if [ "${SW_REPAIRED:-0}" = 1 ]; then printf '%s\n' 'SW_FORMAT_REPAIR_COMMITTED=1'; fi
 printf '%s\n' 'WIFI_FLAG_COMMIT_VERIFIED=1' 'PERSISTENT_READBACK_VERIFIED=1' 'RESULT=SUCCESS' 'PROBE_COMPLETE=1'
 "$BB" sync
 poweroff_wait

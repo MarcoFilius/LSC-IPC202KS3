@@ -11,6 +11,10 @@ body:
           required: true
   - type: input
     attributes:
+      label: Retail article number / camera label (if known)
+      description: Tested article SI L25501 / 3203092.4; do not include unique device identifiers.
+  - type: input
+    attributes:
       label: BUNDLE from identification check
     validations:
       required: true
@@ -36,6 +40,17 @@ body:
         - ONVIF
     validations:
       required: true
+  - type: input
+    attributes:
+      label: Project release / commit
+      description: e.g. v0.9.1-public-rc
+  - type: dropdown
+    attributes:
+      label: Factory reset state
+      options:
+        - Not reset / unknown
+        - Factory reset before identification
+        - Already locally enrolled
   - type: dropdown
     attributes:
       label: AP marker provenance (do not share the marker)
@@ -46,6 +61,6 @@ body:
   - type: textarea
     attributes:
       label: Observed result and redacted reason/state codes
-      description: Include only the result and explicit error or state codes (no raw log or config attachment).
+      description: Include only result and explicit error/state codes (e.g. SW_FORMAT, SW_ALIAS_ORPHANS, SW_ALIAS_VALUE_MISMATCHES; no raw log or config attachment).
     validations:
       required: true

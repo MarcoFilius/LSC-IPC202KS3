@@ -90,6 +90,7 @@ def main():
     p.add_argument('--ack-ap-rewrite', action='store_true', help='Acknowledge the stock boot hook overwrites the AP config before our verification')
     p.add_argument('--original-ap-config', type=Path, help="Optional private original AP config from THIS camera only (first identify preparation)")
     p.add_argument('--confirm-persistent-write', action='store_true', help='Required to stage the one-shot persistent Wi-Fi enrollment')
+    p.add_argument('--confirm-reset-format-repair', action='store_true', help='Enrollment only: acknowledge persistent repair of exact duplicate reset aliases; original backed up')
     args = p.parse_args()
     private = args.private_dir.expanduser().resolve()
     try:
@@ -101,6 +102,8 @@ def main():
             raise ValueError('Read enrollment risks and pass --confirm-persistent-write to stage the one-shot commit')
         if args.confirm_persistent_write and args.stage != 'enroll':
             raise ValueError('--confirm-persistent-write is only allowed with enroll')
+        if args.confirm_reset_format_repair and (args.stage != 'enroll' or not args.confirm_persistent_write):
+            raise ValueError('--confirm-reset-format-repair requires enroll and --confirm-persistent-write')
         marker = private / 'ap-marker.private.conf'
         stage = private / (args.stage + '-SD')
         if stage.exists() or stage.is_symlink():
@@ -138,6 +141,8 @@ def main():
             c.write_bytes(s.encode('utf-8'))
         if args.stage == 'enroll':
             (stage / 'ENROLL_CONFIRM.TXT').write_bytes(b'I_UNDERSTAND_PERSISTENT_WIFI_WRITE\n')
+            if args.confirm_reset_format_repair:
+                (stage / 'RESET_FORMAT_CONFIRM.TXT').write_bytes(b'I_UNDERSTAND_PERSISTENT_SW_FORMAT_REPAIR\n')
         # FAT32 itself has no useful per-file Unix permissions; protect the card physically.
         for f in stage.iterdir():
             try:
@@ -148,6 +153,13 @@ def main():
         print('Copy the contents to a clean FAT32 card; do not copy this folder itself.')
         if args.stage in ('trial', 'enroll'):
             print('Set your actual SSID and password in this private camera.conf before boot.')
+        if args.stage == 'trial':
+            print('Keep the trial SD inserted for local media; persistent enrollment is optional.')
+        if args.stage == 'enroll':
+            if args.confirm_reset_format_repair:
+                print('Persistent format repair explicitly acknowledged; exact original will be backed up first.')
+            else:
+                print('If the RAM trial repaired reset aliases, re-stage with --confirm-reset-format-repair before booting.')
         if args.stage == 'control':
             print('Default: use stored Wi-Fi, NTP off, UTC, ONVIF disabled. Edit privately as needed.')
         print('Do not publish the staging directory, private marker, credentials, backups or logs.')
