@@ -1,3 +1,11 @@
+Tested retail article: SI L25501 / 3203092.4 (owner-confirmed).
+Stock main 2304x1296, sub 640x360; stock hardware INI specifies both 15 fps.
+Actual original app build banner: Aug 25 2025 23:39:13 (timezone unspecified).
+Original SquashFS superblocks, mkfs_time epoch seconds:
+  rootfs at 0x1c0000: 1756136371 = 2025-08-25 15:39:31 UTC
+  app    at 0x300000: 1756136375 = 2025-08-25 15:39:35 UTC
+Date evidence is separate from the legacy firmware version string.
+
 v0.9.0: all v0.8.1 media patch files and hashes unchanged. ONVIF uses stock service, SHA-checked native processes and RAM configuration overlay only. RTSP Authorization parsing at 0x39a7a0 is a no-op; no native auth API. ONVIF CGI auth precheck and startup are separate from ARM media patches.
 
 LSC IPC202KS3 v0.8.1 — build-specific patch evidence
@@ -54,3 +62,17 @@ Physical v0.8.0 log confirmed brightness request 0 and SDK readback 5,
 consistent with native AE offset clamping. Static and mock-instruction test
 evidence only for new v0.8.1 anti-flicker feature; hardware
 confirmation is needed. No claims of native RTSP authentication or saturation.
+
+Factory-reset configuration handling (v0.9.1 public RC)
+------------------------------------------------------
+The stock recover_cfg.sh removes _ht_sw_settings.ini and reboots rather
+than restoring an exact manufacturing configuration. Native iniparser_load
+constructs dictionary keys with the format %s:%s, including an empty section,
+and the sectionless iniparser_dump_ini branch emits %s = %s followed by LF.
+After a reset/reloads, the tested unit had 21 config: canonical settings and
+42 exact leading-colon aliases (depth 1 and 2), with no conflicts or orphans.
+The repair accepts only validated exact duplicates, reverse-reconstructs
+the entire original byte stream, and compares all other settings. Trial
+normalization is RAM-only; optional enrollment needs an additional explicit
+format repair acknowledgment and preserves the exact original private backup.
+The existing native patches and helper byte data/hashes are unchanged.

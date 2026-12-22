@@ -4,6 +4,10 @@ import unittest
 
 class EnrollmentCommitTest(unittest.TestCase):
  def test_backup_commit_and_failure_paths(self):
+  for reset in (False, True):
+   with self.subTest(reset=reset): self.check_backup_commit(reset)
+
+ def check_backup_commit(self, reset):
   root=Path(__file__).resolve().parents[1]; script=(root/'sd/enroll/hostapd').read_text(); body=script.split('# Owner explicitly approved persistent settings commit after v0.3 succeeded.',1)[1]; body=body.replace('/etc/config','${LIVE}').replace("'${LIVE}'","'${LIVE}'")
   # Preserve awk matching by using a target variable: the fake proc and df expose
   # the device's real mountpoint text, while filesystem operations go to a sandbox.
@@ -11,7 +15,7 @@ class EnrollmentCommitTest(unittest.TestCase):
   for scenario in ('success','drift','rename_failure','after_credential_failure'):
    with tempfile.TemporaryDirectory() as td:
     base=Path(td);live=base/'live';t=base/'ram';sd=base/'sd';[p.mkdir() for p in (live,t,sd)]
-    original=bytes(range(256))*8; candidate=original[:192]+b'c'*128+original[320:]; sw=b'[config]\nother=7\n'; swc=sw+b'\nbool_has_config_wifi = 1\n'
+    original=bytes(range(256))*8; candidate=original[:192]+b'c'*128+original[320:]; sw=b'::config:other=7\n:config:other=7\nconfig:other=7\n' if reset else b'[config]\nother=7\n'; swc=b'[config]\nother=7\n\nbool_has_config_wifi = 1\n'
     (live/'_ht_encrypt.bin').write_bytes(original);(live/'_ht_sw_settings.ini').write_bytes(sw)
     for n,b in [('enc.original',original),('enc.candidate',candidate),('sw.original',sw),('sw.candidate',swc)]: (t/n).write_bytes(b)
     (base/'mounts').write_text('tmpfs /etc/config tmpfs rw 0 0\n')
@@ -26,7 +30,7 @@ class EnrollmentCommitTest(unittest.TestCase):
   esac
   exec "$cmd" "$@"
   ''');mock.chmod(0o755)
-    env=dict(os.environ,BASE=str(base),LIVE=str(live),T=str(t),SD=str(sd),BB=str(mock),SCENARIO=scenario)
+    env=dict(os.environ,BASE=str(base),LIVE=str(live),T=str(t),SD=str(sd),BB=str(mock),SCENARIO=scenario,SW_REPAIRED=str(int(reset)))
     pre='''#!/bin/sh
   INTENT="$SD/ENROLL_COMMIT_STARTED.TXT";BACKUP="$SD/PRIVATE_BACKUP_v04"; RAM=1
   RAM_OVERLAY=1
@@ -41,6 +45,7 @@ class EnrollmentCommitTest(unittest.TestCase):
     if scenario=='success':
      assert ret.returncode==0 and 'RESULT=SUCCESS' in ret.stdout,(scenario,ret.returncode,ret.stdout,ret.stderr)
      assert (live/'_ht_encrypt.bin').read_bytes()==candidate and (live/'_ht_sw_settings.ini').read_bytes()==swc
+     assert ('SW_FORMAT_REPAIR_COMMITTED=1' in ret.stdout) == reset
     elif scenario=='drift':
      assert ret.returncode==12 and 'live_config_changed_during_trial' in ret.stdout, (scenario,ret.stdout,ret.stderr)
      assert (live/'_ht_encrypt.bin').read_bytes()==original and not (sd/'ENROLL_COMMIT_STARTED.TXT').exists()

@@ -1,30 +1,28 @@
-# v0.9.0 public release candidate
+# v0.9.1 public release candidate
 
-## Tested on the original owner camera
+## Evidence on the tested physical camera
 
-- Exact bundle/version and original executable hash in README.
-- Native SD hook using the original AP marker; local Wi-Fi configuration using native encrypted record operations.
-- Backup-first one-shot persistent enrollment, successful file readback and subsequent SD-less cold boot; use stable power and private backups.
-- Native RTSP main/sub, including H.265 main/H.264 sub and H.264 both; 10 FPS on sub observed in VLC.
-- Local NTP response and correct local OSD timezone; reboot with SD retained settings.
-- Native ONVIF v0.9.0 using correct local time, H.264 both, validated private ONVIF login; ONVIF Device Manager found the camera, selected both profiles, played streams and rejected an incorrect password.
-- Native brightness setting was applied and visually changed exposure; at the extreme it pulsed. Additional image/audio tuning settings are experimental, left stock by default. Not all config combinations are hardware-tested.
+- Exact retail article SI L25501 / 3203092.4, firmware bundle/version/hash in README. Firmware build date 25 August 2025, confirmed by original app and SquashFS metadata.
+- Public credential-free preparation tool, generated private AP marker, and SD identification all worked after factory reset. The AP rewrite happens in stock firmware before our compatibility check; the caveat remains.
+- Factory reset caused the stock sectionless software INI to contain 21 canonical settings and 42 identical leading-colon aliases; there were no orphans, conflicting values, duplicate exact keys, or recognized configured/binding flags. The repaired RAM baseline reconstructed the complete original byte-for-byte. The reset-trial rc2 then achieved stable association, main and sub RTSP in VLC, and verified native credential roundtrip with all other encrypted slots unchanged.
+- Reset-enroll rc1 verified the original private backup, normalized candidate, unchanged non-Wi-Fi settings, both persistent file readbacks, and `SW_FORMAT_REPAIR_COMMITTED=1`/`RESULT=SUCCESS`. The owner confirmed two SD-less full cold boots both connected and pinged. No cloud enrollment was performed.
+- Earlier private v0.9.0 workflow: native dual RTSP (H.265 main/H.264 sub, and both H.264), 10 FPS on sub, local NTP and correct local OSD timezone, reboot with SD retained settings, native authenticated ONVIF discovery and both profiles in ODM, wrong-password rejection. Image/audio tuning is experimental; extreme brightness caused exposure pulsing.
 
-## New public packaging — not hardware tested yet
+## Remaining verification
 
-The public source removes all owner configuration, firmware dump, device identity, backups, logs, original AP marker and private network defaults. The original verified media patches and enrollment helper are byte-identical. An AP structure validator replaces the prior device-private fixed marker digest. The new private per-device generated marker, compatibility-probe stage, public preparation tool and explicit persistence acknowledgment are new. Their host tests do **not** substitute for running the public workflow on actual hardware. The original private AP marker can be supplied from one's own device and is accepted by the validator; the generated alternative may still rewrite a device's AP configuration. See the important pre-hook rewrite caveat.
+The integrated v0.9.1 candidate consolidates the physically tested reset trial and enrollment scripts with the preparation-tool acknowledgment option and stricter standard INI validation. Its exact integrated package has passed host tests; it should be retested, especially stored-mode control after reset enrollment, NTP/timezone and optional ONVIF, before labeling it stable. Public generated marker behavior has been physically tested on this unit; other hardware/firmware and recovery from interrupted writes remain unverified. No full traffic audit or native authentication security audit has been performed. Do not factory-reset a working camera merely to test; use a compatible spare when possible.
 
-Before first public stable release, test the full identify → RAM trial → persistent enrollment → two cold boots → control → optional ONVIF sequence on a compatible unbound unit, preferably with a spare device and device-specific backup. Do not factory-reset the working development camera just to test enrollment. If no spare is available, mark the public packaging experimental and invite owner-tested compatibility reports; do not claim new marker behavior was physically validated. A no-WAN capture audit, malformed/auth-negative ONVIF checks, long-running resource checks, recovery after interrupted commits and additional hardware variants remain community testing areas.
+## Host tests
 
-## What host tests cover
+`python3 -m unittest discover -s tests -v`: public marker validator, private staging and both explicit confirmations, compatibility check, original and reset INI guards, exact alias roundtrip, native config mapping, backup-first persistent commit and failure simulation for both formats, integrity and privacy checks. Optional `verify_patches.py` checks the native enrollment helper and all 16 exact media variants against an owner-supplied original executable. Host tests use synthetic files or an explicitly supplied private original; they are not ARM emulation, flash interruption tests, a security audit or actual camera driver tests.
 
-`python3 -m unittest discover -s tests -v`: public marker validator, private staging and confirmation, INI validation, native config mapping using public synthetic fixtures, persistent commit simulation, integrity and privacy checks. Optional `verify_patches.py` checks the native enrollment helper and all 16 exact media variants against an owner-supplied original executable. The ARM image itself is not shipped. Host tests use synthetic files or an explicitly supplied private original; they are not ARM emulation, an authentication audit, flash interruption tests or actual camera driver tests.
+## Maintainer release checklist
 
-## GitHub release checklist for the maintainer
-
-- [ ] Review the new public credential-free marker/identification workflow on actual compatible hardware (using private original marker if available; generated marker remains experimental until tested).
-- [ ] Choose a license for our original scripts/docs; confirm distribution expectations before publishing. Do not include vendor firmware, keys or original images. No license selected in this draft.
-- [ ] Review source, run host tests; optionally verify patch variants with own original app.
-- [ ] Check `git status` before publishing. No generated private directories, credential files, logs, firmware, SD image, native cache, device identifiers or backups.
-- [ ] Publish source repository and tag an initial public release candidate, not a universal or stable firmware release. Use the README compatibility gate and report limitations.
-- [ ] Keep track of other exact model/firmware hashes separately. Do not add a flag to bypass integrity checks.
+- [x] Generated private AP marker and identification tested on the compatible camera after factory reset.
+- [x] Factory-reset RAM-only streaming, persistent enrollment and two SD-less cold boots demonstrated.
+- [ ] Retest integrated public v0.9.1 package, stored-mode control after reset, and optional NTP/ONVIF.
+- [ ] Choose a license for our original scripts/docs; confirm distribution expectations before publishing. No license selected in the source draft. Never include vendor firmware, keys or original images.
+- [ ] Review source, run host tests; optionally verify native patch variants from own original app.
+- [ ] Check `git status` before publishing. No generated private directories, credential files, logs, firmware, SD image, native cache, unique identifiers or backups.
+- [ ] Publish/tag as a release candidate, not a universal or stable firmware release. Use exact compatibility gates and report limitations.
+- [ ] Track other exact models/firmware hashes separately; do not add bypass flags.

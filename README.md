@@ -1,191 +1,152 @@
-## TL;DR — Quick start
+# LSC IPC202KS3 (SI L25501 / 3203092.4) — local camera (SD-only)
 
-**Supported camera:** LSC Smart Connect 3MP (2304 × 1296)  
-**Article number:** SI L25501 / 3203092.4  
-**Firmware date:** 25 August 2025
+Cloud-free local Wi-Fi, native dual RTSP and optional native ONVIF for the **LSC Smart Connect 3 MP camera** with the exact Anyka firmware listed below. Intended for Frigate, other NVRs and VLC; no Home Assistant dependency, cloud account, firmware flashing or replacement media server required.
 
-### Requirements
+> **v0.9.1 public release candidate.** The generated private AP marker, firmware identification, RAM-only streaming after factory reset, backup-first persistent Wi-Fi enrollment and two subsequent SD-less cold boots were tested on the physical camera. The earlier private workflow also verified local NTP, OSD timezone and native authenticated ONVIF. The integrated candidate still needs a follow-up stored-mode/NTP/ONVIF retest. See [release status](docs/release-status.md).
 
-- FAT32-formatted microSD card
-- Python 3
-- WPA2 Wi-Fi with DHCP and internet access blocked
+## TL;DR — Get local RTSP in two steps
 
-Run the following commands from the repository directory. On Windows, use `py -3` instead of `python3` if necessary.
+**Supported article:** `SI L25501 / 3203092.4` — 2304 × 1296 (3 MP), firmware built 25 August 2025. Verify the exact firmware even if the retail number matches.
 
-### Important: Where to find the generated SD files
+Requirements: a FAT32 microSD card, Python 3, WPA2-Personal Wi-Fi with DHCP, and a camera isolated from the internet. Use your own, unbound camera.
 
-The preparation tool creates a separate `lsc-private` directory alongside
-the repository, NOT inside it.
+> [!IMPORTANT]
+> The stock boot service rewrites the camera's persistent **fallback AP configuration before firmware verification**, even for the RAM-only installation. The public tool generates unique private AP credentials (hardware-tested on this board); if you have the exact original from your own device, you may reuse it instead. This is separate from your LAN Wi-Fi credentials. Read the [AP rewrite and recovery warning](docs/installation.md) before proceeding. Never try the hook on an unknown model.
+
+Run commands from the **repository root**. On Windows PowerShell, use `py -3` as shown; on Linux/macOS, substitute `python3`. Install Python first if the launcher is unavailable.
+
+### 1. Identify and verify firmware
+
+```powershell
+py -3 tools/prepare_sd.py identify --private-dir ../lsc-private --ack-ap-rewrite
+```
+
+The tool creates a directory **alongside**, not inside, the repository:
 
 ```text
 Parent directory/
-├── repository/
+├── repository/              # source (do not copy sd/)
 │   ├── tools/
 │   └── sd/
-└── lsc-private/
-    ├── identify-SD/
-    ├── trial-SD/
-    ├── enroll-SD/
-    └── control-SD/
+└── lsc-private/             # private generated stages (never publish)
+    └── identify-SD/
+        ├── _ht_ap_mode.conf
+        ├── ap-marker.awk
+        └── hostapd
 ```
 
-Each stage directory is created when its preparation command is executed.
+- Copy all three files from **`../lsc-private/identify-SD/`** to the root of a clean FAT32 card. Do not copy the repository's `sd/identify/` directory; it lacks the generated AP marker.
+- Power off, insert the card, boot, wait at least one minute and power off. No ping is expected during identification.
+- Copy the resulting `FIRMWARE_CHECK.TXT` to **`../lsc-private/`** (not into `identify-SD`). Continue only if `RESULT=COMPATIBLE` and all [required identity checks](docs/installation.md#1-identify-the-exact-firmware) pass. The preparation tool independently checks the full report.
 
-**Do not copy files directly from the repository's `sd/` directory.**
-Always copy the contents of the corresponding generated directory:
+### 2. Configure and stream (RAM-only Wi-Fi)
 
-| Stage | Generated directory |
+```powershell
+py -3 tools/prepare_sd.py trial --private-dir ../lsc-private --ack-ap-rewrite
+```
+
+Edit the existing `[wifi]` section in **`../lsc-private/trial-SD/camera.conf`**:
+
+```ini
+[wifi]
+mode=sd
+ssid=YOUR_WIFI
+password=YOUR_PASSWORD
+```
+
+Replace both placeholders with your own Wi-Fi details. Leave all other settings at the provided defaults for the initial test. Copy the **contents of `../lsc-private/trial-SD/`** to a clean FAT32 card, power off, insert it, and boot. Wait a few minutes; find the camera's IP in your DHCP lease list.
+
+| Stream | URL |
 |---|---|
-| Identify | `../lsc-private/identify-SD/` |
-| Trial | `../lsc-private/trial-SD/` |
-| Enrollment | `../lsc-private/enroll-SD/` |
-| Local control | `../lsc-private/control-SD/` |
+| Main (2304 × 1296, H.265 default) | `rtsp://CAMERA_IP:88/videoMain` |
+| Sub (640 × 360, H.264 default) | `rtsp://CAMERA_IP:89/videoSub` |
 
+**That's it.** Keep the trial SD installed for ongoing local streaming. Despite its name, the trial is a full local-control operating mode; it does not need persistent Wi-Fi enrollment. With `mode=sd`, native Wi-Fi records and the configured flag are prepared in RAM on each SD boot. The SD contains plaintext Wi-Fi details, so keep it private. The stock AP rewrite is the separate persistent exception.
 
-The identification package must contain these three files:
+If you do not get stable ping and both RTSP streams, stop and inspect `LOCAL_BOOT.TXT`; do not move on to persistent enrollment. The factory-reset fix handles the exact observed duplicate settings aliases in RAM; unknown or conflicting configurations are refused.
 
-- `_ht_ap_mode.conf`
-- `ap-marker.awk`
-- `hostapd`
+## Optional settings: correct time and ONVIF
 
-If `_ht_ap_mode.conf` is missing, you are likely looking at the source
-directory rather than the generated package.
+The default NTP setting is `off`, so the timestamp may initially be in the year 2000. Edit the existing `[time]` section of your generated `camera.conf` to set your own LAN NTP server and timezone; e.g., replace the sample IP below with your actual NTP host:
 
-Never upload the `lsc-private` directory to GitHub. It contains private
-credentials and may contain device-specific configuration backups.
-
-### 1. Verify firmware compatibility
-
-```sh
-python3 tools/prepare_sd.py identify --private-dir ../lsc-private --ack-ap-rewrite
+```ini
+[time]
+ntp_server=192.168.1.1
+timezone=UTC
 ```
 
-- Copy the contents of `identify-SD` to the SD card.
-- Boot the camera and wait at least one minute.
-- Power off and copy the generated `FIRMWARE_CHECK.TXT` to `../lsc-private/`.
-- Only continue if `RESULT=COMPATIBLE`.
+`Europe/Madrid` (CET/CEST) or a supported POSIX TZ string may be used instead of UTC. No public NTP or internet fallback is needed. Ensure the network permits LAN NTP (UDP 123).
 
-### 2. Test Wi-Fi (RAM only)
+For native ONVIF, set `codec=h264` in both existing `[main]` and `[sub]` sections, enable `[onvif]`, and set a private username and password as described in the [configuration reference](docs/configuration.md#onvif). A valid local clock is required. Reboot with the SD in place.
 
-```sh
-python3 tools/prepare_sd.py trial --private-dir ../lsc-private --ack-ap-rewrite
+ONVIF endpoint: `http://CAMERA_IP:8080/onvif/device_service` (optional; disabled by default). ONVIF credentials protect the native CGI, **not direct RTSP**. Native RTSP does not implement authentication. Do not expose ports 88, 89 or 8080 to untrusted clients or the internet.
+
+See [Frigate, VLC and ONVIF examples](docs/clients.md) and the [complete configuration reference](docs/configuration.md) for codec, resolution, FPS, bitrate, OSD, image and audio options. Settings are applied at boot; some advanced combinations remain experimental.
+
+## Optional: persistent Wi-Fi enrollment and stored-mode control
+
+Skip this section if the two-step RAM-only streaming setup meets your needs. Use it if you want the camera to join Wi-Fi without the SD card, or do not want LAN Wi-Fi credentials in its daily-use SD configuration.
+
+Only after a successful RAM trial, and only on an unconfigured, unbound camera, prepare the one-shot enrollment package:
+
+```powershell
+py -3 tools/prepare_sd.py enroll --private-dir ../lsc-private --ack-ap-rewrite --confirm-persistent-write
 ```
 
-- Enter your Wi-Fi credentials in `trial-SD/camera.conf`.
-- Copy the stage contents to a clean SD card.
-- Boot and verify Wi-Fi connectivity and both RTSP streams.
+If your successful trial log contains `SW_FORMAT=flat_config_prefix_repaired`, the stock factory-reset configuration needs an additional persistent formatting repair. Use this command **instead** (after reviewing the [recovery and repair details](docs/installation.md#factory-reset-configuration-repair)):
 
-### 3. Permanently enroll Wi-Fi
-
-```sh
-python3 tools/prepare_sd.py enroll --private-dir ../lsc-private --ack-ap-rewrite --confirm-persistent-write
+```powershell
+py -3 tools/prepare_sd.py enroll --private-dir ../lsc-private --ack-ap-rewrite --confirm-persistent-write --confirm-reset-format-repair
 ```
 
-- Enter your Wi-Fi credentials in `enroll-SD/camera.conf`.
-- Copy the stage contents to a clean SD card.
-- Boot and wait at least three minutes.
-- Power off and verify `RESULT=SUCCESS` in `ENROLL_COMMIT.TXT`.
-- Preserve the private backups.
-- Confirm Wi-Fi connectivity after two SD-less cold boots.
+This explicit acknowledgment allows exact duplicate aliases to be collapsed into standard `[config]` form while preserving all canonical settings. Enrollment writes only the two native Wi-Fi records and the configured flag, plus the explicitly authorized reset format repair. The exact original files are backed up. A power cut during the two-file commit can leave a partial state; **read the [full enrollment and recovery procedure](docs/installation.md#3-optional-persistent-native-wi-fi-enrollment-one-time) first.**
 
-This step is only required once. Do not repeat enrollment on an already configured camera.
+- Enter only `ssid` and `password` under `[wifi]` in **`../lsc-private/enroll-SD/camera.conf`** (no `mode` key). Copy the generated `enroll-SD/` contents to a clean card, including the acknowledgment file(s).
+- Boot with stable power and wait at least three minutes. No ping or video is expected during the commit boot. Power off, inspect `ENROLL_COMMIT.TXT`, and require all success markers in the guide. Never repeat an uncertain commit; preserve the actual private backups and report. Verify **two SD-less cold boots** both connect to Wi-Fi.
+- For ongoing local RTSP with stored Wi-Fi, prepare the control SD (this is not another enrollment):
 
-### 4. Enable local control
-
-```sh
-python3 tools/prepare_sd.py control --private-dir ../lsc-private --ack-ap-rewrite
+```powershell
+py -3 tools/prepare_sd.py control --private-dir ../lsc-private --ack-ap-rewrite
 ```
 
-- Edit `control-SD/camera.conf` to configure local NTP, timezone, video streams and optional ONVIF.
-- Copy the stage contents to a clean SD card.
-- Insert the card and boot the camera.
-- Keep the SD card inserted during normal operation.
+- Copy **`../lsc-private/control-SD/`** contents to a clean card, keep `mode=stored` and configure time/ONVIF as desired. Keep this SD inserted to provide local media. SD-less stock RTSP is not guaranteed by persistent Wi-Fi enrollment alone.
 
-See the [configuration reference](docs/configuration.md) for all available settings.
+Preparation refuses to overwrite an existing stage. If you need to regenerate a package after updating the repository, move the older generated directory aside privately; do not delete recovery backups, mix stages or copy old scripts over new ones.
 
-### Stream URLs
+## Firmware compatibility (exact build required)
 
-| Service | URL |
+LSC sells multiple models and board revisions. A similar-looking camera, retail article, resolution, or matching version string alone is not sufficient. The tested board identifies itself as:
+
+| Item | Tested camera / firmware |
 |---|---|
-| RTSP Main | `rtsp://CAMERA_IP:88/videoMain` |
-| RTSP Sub | `rtsp://CAMERA_IP:89/videoSub` |
-| ONVIF (optional) | `http://CAMERA_IP:8080/onvif/device_service` |
-
-ONVIF requires both streams to use H.264. RTSP itself does not support authentication.
-
-**No cloud enrollment. No firmware flashing. No additional media server. No Home Assistant dependency.**
-
-> [!IMPORTANT]
-> This is a release candidate. The generated private AP configuration has not yet been hardware-tested, and the stock boot service rewrites the AP configuration before firmware verification.
->
-> Read the [installation and recovery guide](docs/installation.md) before proceeding. Never publish your private SD files, backups or credentials.
-
-
-# LSC IPC202KS3 — local camera (SD-only)
-
-Cloudless local Wi-Fi, native dual RTSP and optional native ONVIF for one **exact** Anyka-based firmware build. Intended for Frigate, NVRs, VLC or other LAN clients; no Home Assistant requirement. No replacement firmware or media server is installed.
-
-> **v0.9.0 public release candidate.** The private v0.9.0 camera was physically tested with native ONVIF discovery, both H.264 profiles, correct credentials and rejection of an incorrect password. Persistent local Wi-Fi, SD-less cold boot, native dual RTSP and LAN NTP were also physically tested. The public, credential-free preparation workflow (especially a privately generated AP marker) is new and has **not** been hardware-verified. Test this public candidate before publishing as a stable release. Use only your own camera.
-
-## Compatibility — do not rely on the retail box
-
-LSC sells multiple models and board revisions. A similar-looking camera, the name “2K”, or the same Anyka SoC is insufficient. The one tested board/firmware identifies itself as:
-
-| Item | Exact required value |
-|---|---|
+| Retail article number (owner-confirmed) | `SI L25501 / 3203092.4` |
+| Stock main resolution | 2304 × 1296 (2,985,984 pixels, approximately 3 MP) |
+| Stock substream resolution | 640 × 360 |
+| Firmware build date | 25 August 2025 |
 | Firmware bundle (`/usr/share/BUNDLE`) | `HT_IPC202KS3_GMI_TUYA_AK3918EV330` |
 | Firmware version (`/usr/share/VERSION`) | `6.2023.126.1351` |
 | Original `/usr/bin/anyka_ipc` SHA-256 | `86a515a89a702005bc4b29f7506e0554b7484b2014cbe0ad37dd928c32b608a9` |
 | Storage / interface | JFFS2 `/etc/config`, tmpfs `/tmp`, `wlan0`, FAT32 SD |
 
-**All three identity checks must match.** The SD identification stage reports them without modifying the executable or reading credentials. The enrollment and control scripts independently repeat the checks before doing anything with native Wi-Fi records or applying a patch. An offline verifier is provided if you already have private extracted firmware files. A matching version string alone is not sufficient. A previously patched SD cache is not the original executable.
+The firmware date is confirmed by the original app build banner (`Aug 25 2025`, `23:39:13`, timezone not encoded) and original rootfs/app SquashFS creation dates (2025-08-25 UTC). The legacy version string is not a build date. All three live identity checks (bundle, version and original executable hash) must match; there is no override. An offline verifier is available if you have the original firmware extracted from your own device.
 
-## What works
+## Verification status and limitations
 
 | Feature | Evidence / limitation |
 |---|---|
-| Local Wi-Fi, no cloud enrollment | Stored native credentials and configured flag; cold boot without SD tested |
-| Main and sub RTSP | Native listeners, ports 88 and 89; both streams tested |
-| Local NTP and OSD timezone | LAN NTP and timezone tested; configure your own NTP host |
-| Native video settings | SD boot-time configuration; substream 10 FPS tested; other ranges/combinations experimental |
-| Native ONVIF / WS-Discovery | Opt-in; Media1, both codecs set H.264; discovery and both profiles tested in ONVIF Device Manager |
-| ONVIF authentication | Correct login and wrong-password rejection tested; not a security audit |
-| RTSP authentication | **Not implemented by native RTSP server.** Its Authorization header handler is a no-op |
-| Image / audio tuning | Experimental; brightness request confirmed, extreme setting caused exposure pulsing; default stock |
+| Public generated AP marker and identification | Tested on exact board after factory reset; stock AP rewrite caveat persists |
+| Local RAM-only Wi-Fi and dual RTSP | Tested after factory reset with v0.9.1 reset fix; both VLC streams and stable Wi-Fi |
+| Persistent Wi-Fi after reset | Exact duplicate INI repair, backup/readback and two SD-less cold boots verified |
+| Local NTP / OSD timezone | Earlier private hardware workflow verified; integrated reset follow-up pending |
+| Native ONVIF / WS-Discovery | Earlier hardware test: Media1 H.264 profiles, correct login, wrong-password rejection; integrated reset follow-up pending |
+| RTSP authentication | Not implemented by native RTSP server; isolate your LAN |
+| Image / audio tuning | Experimental; defaults stock; extreme brightness caused exposure pulsing |
 
-## Before you start — read this
+The integrated release candidate has passed host tests but is not a universal firmware or security-audited product. The stock SDK remains present: block internet access and isolate clients; never port-forward RTSP or ONVIF. A same-subnet device may bypass router firewall rules. Factory reset is not a restoration image, and recovery from interrupted commit has not been hardware-tested. Do not factory-reset a working camera merely to test.
 
-- Isolate the camera from the internet before powering on. Allow LAN DHCP, local NTP and trusted NVR/client traffic only. No need for Tuya cloud enrollment. The native SDK remains present: no claim of a complete network audit. Same-subnet traffic can bypass router firewall rules; use segmentation/client isolation where needed. Never port-forward 88, 89 or 8080.
-- The stock **boot service** copies `_ht_ap_mode.conf` into persistent `/etc/config/hostapd.conf` **before** launching the SD script, so even the identification step may rewrite the fallback AP configuration **before** its firmware check. No code in this project can retroactively prevent that stock side effect. If you have your own original AP configuration from this exact camera, privately reuse it (preferred). Otherwise this tool creates a unique WPA2 AP marker privately; using a generated marker is a new, untested-on-camera part of the public workflow. Do not try this SD hook on an unknown model. Do not proceed if you cannot accept the AP configuration change. There is no automatic way here to recover the pre-hook AP file if you did not already back it up.
-- Persistent enrollment is a deliberate write to **two regular configuration files**, not a firmware flash. A power cut during its two-file commit can leave partial state. Save the private backups and never retry a failed/uncertain commit blindly. Only use the one-shot enrollment on an unbound, not-yet-configured camera; the scripts refuse a cloud-bound device or an already configured Wi-Fi flag in enrollment.
-- Protect SD and private working folder. They can contain plaintext Wi-Fi/ONVIF passwords, generated AP credentials, device identity records, and a cached vendor application. FAT32 provides no useful per-file confidentiality. Never commit or share the private working directory, firmware dump, original AP marker, backups or generated camera.conf. The source archive includes none of these.
+## Further documentation and development
 
-## Installation: four separate SD stages
-
-Follow the [complete installation, enrollment and recovery guide](docs/installation.md). Summary:
-
-1. Identify exact firmware (on SD, or first verify an already extracted original executable offline).
-2. Test Wi-Fi in RAM without credential writes (recommended, especially a new device).
-3. Run **one-shot backup-first persistent Wi-Fi enrollment**. Power off, remove the enrollment SD, then confirm **two SD-less cold boots** join your LAN.
-4. Install the ongoing native local-control SD package with `mode=stored`. Keep the SD in the camera for local RTSP/ONVIF. Configure the local NTP server and timezone; optionally enable ONVIF after H.264 streaming is proven.
-
-The `tools/prepare_sd.py` utility stages these packages in an explicitly specified private folder outside the repo. It does not touch physical disks, download anything or delete existing files. It generates a unique fallback AP marker or accepts your own privately supplied original (validated). Each stage is kept separate, and the previous stage's SD contents must not be mixed with the next.
-
-## Stream URLs
-
-Replace `CAMERA_IP` with the DHCP reservation/lease for **your** camera:
-
-```text
-rtsp://CAMERA_IP:88/videoMain
-rtsp://CAMERA_IP:89/videoSub
-http://CAMERA_IP:8080/onvif/device_service
-```
-
-ONVIF is off by default. It requires a valid local clock, available RAM, both codec settings `h264`, an explicit private username and password, and a successful native unauthenticated CGI precheck. An optional service failure should not stop RTSP; it is not an absolute guarantee against native-service faults or OOM. Direct RTSP streams remain unauthenticated even with ONVIF enabled. See [Frigate and ONVIF](docs/clients.md).
-
-## Configuration and development
-
-- [SD setup, persistent Wi-Fi and recovery](docs/installation.md)
+- [Full installation, persistent Wi-Fi and recovery](docs/installation.md)
 - [Complete camera.conf reference](docs/configuration.md)
 - [Frigate, VLC, ONVIF and troubleshooting](docs/clients.md)
 - [Native patch evidence](docs/native-patch-notes.txt)
@@ -193,16 +154,12 @@ ONVIF is off by default. It requires a valid local clock, available RAM, both co
 - [Changelog](CHANGELOG.md)
 - [Security and reporting](SECURITY.md)
 
-Source layout: `sd/identify`, `sd/enroll`, `sd/control` (each is a separate SD payload source); `tools` (offline preparation and verification utilities); `tests` (host-side checks). Patch data is architecture/build-specific and intentionally tiny. Original vendor executables, full images, keys, device identity and owner logs are not included. Do not publish generated SD work or cache directories.
-
-Run portable host tests on Linux using Python 3, POSIX sh and awk:
+Run host tests on Linux with Python 3, POSIX sh and awk:
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-Optional: verify all patched variant hashes from your privately extracted original `anyka_ipc` using `python3 tools/verify_patches.py /path/to/anyka_ipc`. This tool does not write an executable image. `tools/generate_tuning_patch.py` also recreates and checks the project-authored ARM tuning stub.
+Optional: `python3 tools/verify_patches.py /path/to/anyka_ipc` verifies all 16 exact media variants and the native helper against your privately extracted original. This project ships minimal architecture/build-specific patch data and scripts, not the vendor executables or firmware images. Do not publish private staging folders, generated marker, `camera.conf`, caches, logs, native identity records, backups or firmware dumps.
 
-## Project status and license
-
-Independent community project; not affiliated with LSC, Anyka, Tuya or the firmware vendor. No guarantee of operation on other firmware or safe recovery after interrupted writes. A project license has not yet been selected by the maintainer; choose one before public distribution. No rights to proprietary firmware are asserted. See `docs/release-status.md` for the public RC checklist.
+Independent community project, not affiliated with LSC, Anyka, Tuya or the firmware vendor. No guarantee for other hardware or safe recovery after interrupted writes. A project license for original scripts/docs has not yet been selected; the maintainer should choose one before distribution. No rights to proprietary firmware are asserted.

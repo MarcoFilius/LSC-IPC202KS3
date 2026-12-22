@@ -6,12 +6,12 @@ The public defaults are stored Wi-Fi, NTP off, UTC, H.265 main/H.264 sub, 15/10 
 
 ## `[wifi]`
 mode=stored: uses v0.4 persisted native Wi-Fi config (no credentials on SD).
-mode=sd: uncomment ssid and password, set your WPA2-Personal credentials.
+mode=sd: the quick-start trial already selects this mode; enter your WPA2-Personal credentials. Keep that SD card installed for ongoing RAM-only local streaming. In a control template, uncomment ssid and password if switching to SD mode.
 This uses the physically tested v0.3 native AES writer in RAM, not flash.
 It replaces only the two Wi-Fi records and configured flag in the RAM
 copy for each SD boot. No enrollment with Tuya, no change to identity.
 Never share the resulting plaintext camera.conf; protect the SD physically.
-No persistent credential write in the control/trial stage. For SD-less Wi-Fi use the separate one-shot enrollment stage after separately confirming desired persistent settings.
+No persistent credential write in the control/trial stage. Exact factory-reset aliases may be normalized in RAM only; see [installation](installation.md#factory-reset-configuration-repair). For SD-less Wi-Fi use the separate optional one-shot enrollment stage after separately confirming desired persistent settings and any reset-format repair.
 
 ## `[time]`
 `ntp_server`: private IPv4 address or `off`. Default off; set your LAN NTP host. No DNS,
