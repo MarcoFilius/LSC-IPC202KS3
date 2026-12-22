@@ -1,3 +1,84 @@
+## TL;DR — Quick start
+
+**Supported camera:** LSC Smart Connect 3MP (2304 × 1296)  
+**Article number:** SI L25501 / 3203092.4  
+**Firmware date:** 25 August 2025
+
+### Requirements
+
+- FAT32-formatted microSD card
+- Python 3
+- WPA2 Wi-Fi with DHCP and internet access blocked
+
+Run the following commands from the repository directory. On Windows, use `py -3` instead of `python3` if necessary.
+
+### 1. Verify firmware compatibility
+
+```sh
+python3 tools/prepare_sd.py identify --private-dir ../lsc-private --ack-ap-rewrite
+```
+
+- Copy the contents of `identify-SD` to the SD card.
+- Boot the camera and wait at least one minute.
+- Power off and copy the generated `FIRMWARE_CHECK.TXT` to `../lsc-private/`.
+- Only continue if `RESULT=COMPATIBLE`.
+
+### 2. Test Wi-Fi (RAM only)
+
+```sh
+python3 tools/prepare_sd.py trial --private-dir ../lsc-private --ack-ap-rewrite
+```
+
+- Enter your Wi-Fi credentials in `trial-SD/camera.conf`.
+- Copy the stage contents to a clean SD card.
+- Boot and verify Wi-Fi connectivity and both RTSP streams.
+
+### 3. Permanently enroll Wi-Fi
+
+```sh
+python3 tools/prepare_sd.py enroll --private-dir ../lsc-private --ack-ap-rewrite --confirm-persistent-write
+```
+
+- Enter your Wi-Fi credentials in `enroll-SD/camera.conf`.
+- Copy the stage contents to a clean SD card.
+- Boot and wait at least three minutes.
+- Power off and verify `RESULT=SUCCESS` in `ENROLL_COMMIT.TXT`.
+- Preserve the private backups.
+- Confirm Wi-Fi connectivity after two SD-less cold boots.
+
+This step is only required once. Do not repeat enrollment on an already configured camera.
+
+### 4. Enable local control
+
+```sh
+python3 tools/prepare_sd.py control --private-dir ../lsc-private --ack-ap-rewrite
+```
+
+- Edit `control-SD/camera.conf` to configure local NTP, timezone, video streams and optional ONVIF.
+- Copy the stage contents to a clean SD card.
+- Insert the card and boot the camera.
+- Keep the SD card inserted during normal operation.
+
+See the [configuration reference](docs/configuration.md) for all available settings.
+
+### Stream URLs
+
+| Service | URL |
+|---|---|
+| RTSP Main | `rtsp://CAMERA_IP:88/videoMain` |
+| RTSP Sub | `rtsp://CAMERA_IP:89/videoSub` |
+| ONVIF (optional) | `http://CAMERA_IP:8080/onvif/device_service` |
+
+ONVIF requires both streams to use H.264. RTSP itself does not support authentication.
+
+**No cloud enrollment. No firmware flashing. No additional media server. No Home Assistant dependency.**
+
+> [!IMPORTANT]
+> This is a release candidate. The generated private AP configuration has not yet been hardware-tested, and the stock boot service rewrites the AP configuration before firmware verification.
+>
+> Read the [installation and recovery guide](docs/installation.md) before proceeding. Never publish your private SD files, backups or credentials.
+
+
 # LSC IPC202KS3 — local camera (SD-only)
 
 Cloudless local Wi-Fi, native dual RTSP and optional native ONVIF for one **exact** Anyka-based firmware build. Intended for Frigate, NVRs, VLC or other LAN clients; no Home Assistant requirement. No replacement firmware or media server is installed.
