@@ -12,6 +12,48 @@
 
 Run the following commands from the repository directory. On Windows, use `py -3` instead of `python3` if necessary.
 
+### Important: Where to find the generated SD files
+
+The preparation tool creates a separate `lsc-private` directory alongside
+the repository, NOT inside it.
+
+```text
+Parent directory/
+├── repository/
+│   ├── tools/
+│   └── sd/
+└── lsc-private/
+    ├── identify-SD/
+    ├── trial-SD/
+    ├── enroll-SD/
+    └── control-SD/
+```
+
+Each stage directory is created when its preparation command is executed.
+
+**Do not copy files directly from the repository's `sd/` directory.**
+Always copy the contents of the corresponding generated directory:
+
+| Stage | Generated directory |
+|---|---|
+| Identify | `../lsc-private/identify-SD/` |
+| Trial | `../lsc-private/trial-SD/` |
+| Enrollment | `../lsc-private/enroll-SD/` |
+| Local control | `../lsc-private/control-SD/` |
+
+
+The identification package must contain these three files:
+
+- `_ht_ap_mode.conf`
+- `ap-marker.awk`
+- `hostapd`
+
+If `_ht_ap_mode.conf` is missing, you are likely looking at the source
+directory rather than the generated package.
+
+Never upload the `lsc-private` directory to GitHub. It contains private
+credentials and may contain device-specific configuration backups.
+
 ### 1. Verify firmware compatibility
 
 ```sh
